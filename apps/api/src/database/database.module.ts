@@ -1,12 +1,12 @@
-import { resolve } from 'node:path';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { databaseEnvFilePath } from './database.config.js';
 import { DatabaseService } from './database.service.js';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
-      envFilePath: resolve(import.meta.dirname, '../../../../.env'),
+      envFilePath: databaseEnvFilePath,
     }),
   ],
   providers: [DatabaseService],

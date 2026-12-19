@@ -13,6 +13,8 @@
     "dev:web": "npm run dev -w apps/web",
     "build": "npm run build --workspaces",
     "lint": "npm run lint --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present"
+    "test": "npm run test --workspaces --if-present",
+    "migration:up": "npm run migration:up -w apps/api",
+    "migration:down": "npm run migration:down -w apps/api"
   }
 }
