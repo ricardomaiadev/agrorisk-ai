@@ -17,7 +17,7 @@ O **AgroRisk AI** é uma plataforma de inteligência geoespacial e análise de r
 | Versão | Título | Status | Referência |
 |---|---|---|---|
 | `v0.1.0` | Fundação tecnológica | `[x]` Concluída | Tag `v0.1.0` (`44b1f75`) |
-| `v0.2.0` | Inteligência geoespacial | `[~]` Em finalização | Branch `dev` (`e608108`, `8d3b895`, `fd448a4`) |
+| `v0.2.0` | Inteligência geoespacial | `[x]` Concluída | Tag `v0.2.0` (merge `dev` → `main`) |
 | `v0.3.0` | Imóveis rurais e áreas de interesse | `[ ]` Pendente | Não iniciada |
 | `v0.4.0` | Camadas socioambientais | `[ ]` Pendente | Não iniciada |
 | `v0.5.0` | Motor de análise de riscos | `[ ]` Pendente | Não iniciada |
@@ -38,17 +38,17 @@ O **AgroRisk AI** é uma plataforma de inteligência geoespacial e análise de r
 - [x] Banco PostgreSQL 18 + PostGIS 3.7 em `compose.yaml` integrado via `DatabaseService` e `GET /health`.
 - [x] Mapa base interativo com MapLibre GL em `apps/web`.
 
-## v0.2.0 — Inteligência geoespacial `[~]`
+## v0.2.0 — Inteligência geoespacial `[x]`
 
-**Estado real:** todas as funcionalidades da `v0.2.0` (migração, importação oficial, API GeoJSON, visualização interativa no MapLibre, correções da revisão independente do Codex, build, lint, 95 testes unitários, 22 e2e e verificação SQL/GiST no PostGIS real) estão commitadas na branch `dev` (`e608108`, `8d3b895`, `fd448a4`). Restam pendentes apenas a validação visual interativa no navegador e a aprovação humana para push, merge em `main` e criação da tag `v0.2.0`.
+**Conclusão comprovada:** tag `v0.2.0` em `main`, incluindo migração PostGIS (`e608108`), carga IBGE 2025 (`8d3b895`), API GeoJSON e mapa interativo (`fd448a4`), fluxo de agentes (`2283ae3`) e ajustes pós-validação visual (`9b5ff1d`).
 
 - [x] Migração `geo.municipalities` (`MultiPolygon`, `EPSG:4674`, índice GiST) — commit `e608108`.
 - [x] Importação oficial da malha municipal IBGE 2025 de Rondônia (52 municípios validados) — commit `8d3b895`.
 - [x] API GeoJSON RFC 7946 em `EPSG:4326` (`GET /municipalities` com filtros `state`, `year`, `q`, `bbox`, `lng`/`lat`, `simplify` e `GET /municipalities/:ibgeCode`) com 95 testes unitários, 22 e2e, revisão independente aplicada e validação SQL/GiST no PostGIS real — commit `fd448a4`.
 - [x] Visualização interativa no MapLibre (`apps/web`): camada municipal, busca por nome/IBGE, painel de detalhes, filtro espacial por área visível (`bbox`) e consulta ponto-no-polígono (`ST_Covers`), com build e lint limpos — commit `fd448a4`.
 - [x] Commit das funcionalidades da `v0.2.0` na branch `dev` com aprovação humana (`fd448a4`).
-- [ ] Validação visual interativa no navegador (bloqueada no ambiente por ausência de `/home/ricardo/.config/google-chrome/DevToolsActivePort`; pendente habilitar Chrome remote debugging ou conferência visual manual).
-- [ ] Aprovação humana para push, merge em `main` e criação da tag `v0.2.0`.
+- [x] Validação visual interativa no navegador (`http://127.0.0.1:5175/`): 52 municípios renderizados em `EPSG:4326` (HTTP `200` `application/geo+json`, `0` erros e `0` avisos no console), busca/seleção, filtro `bbox`, hover, clique ponto-no-polígono (`ST_Covers`), alternância de camada e responsividade mobile (`390x844`) comprovados.
+- [x] Aprovação humana para push, merge em `main` e criação da tag `v0.2.0`.
 
 ## v0.3.0 — Imóveis rurais e áreas de interesse `[ ]`
 
