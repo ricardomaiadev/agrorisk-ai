@@ -183,20 +183,26 @@ function App() {
     setActiveBbox(null)
     setSearchQuery('')
     setDebouncedQuery('')
-    setPointLookupNote(null)
-  }, [cancelPendingPointLookup])
+    setPointLookupNote(
+      selectedMunicipality
+        ? `Selecionado: ${selectedMunicipality.properties.name} (IBGE ${selectedMunicipality.properties.ibgeCode})`
+        : null,
+    )
+  }, [cancelPendingPointLookup, selectedMunicipality])
 
   const features = collection?.features ?? []
 
   return (
     <div className="flex h-dvh min-h-80 flex-col">
       <header className="flex h-16 shrink-0 items-center justify-between gap-3 bg-[#0b4c32] px-4 text-white sm:gap-4 sm:px-6">
-        <div className="flex items-center gap-3 sm:gap-4">
-          <span className="grid size-10 place-items-center rounded-lg bg-[#107343]">
+        <div className="flex min-w-0 items-center gap-2.5 sm:gap-4">
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[#107343]">
             <Layers3 className="size-5" aria-hidden="true" />
           </span>
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">AgroRisk AI</h1>
-          <span className="border-l border-white/30 pl-3 text-sm text-[#d0e3d7] sm:pl-4 sm:text-base">
+          <h1 className="shrink-0 whitespace-nowrap text-lg font-semibold tracking-tight sm:text-2xl">
+            AgroRisk AI
+          </h1>
+          <span className="truncate border-l border-white/30 pl-2.5 text-xs text-[#d0e3d7] sm:pl-4 sm:text-base">
             Malha Municipal • Rondônia
           </span>
         </div>

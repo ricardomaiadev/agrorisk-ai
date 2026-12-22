@@ -100,6 +100,8 @@ export function MunicipalityPanel({
             aria-hidden="true"
           />
           <input
+            id="municipality-search"
+            name="municipalitySearch"
             type="search"
             value={searchQuery}
             onChange={(event) => onSearchChange(event.target.value)}
