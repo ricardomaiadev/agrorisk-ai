@@ -11,12 +11,18 @@ async function bootstrap() {
     new FastifyAdapter(),
   );
 
+  const origins = (process.env.CORS_ORIGIN ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  app.enableCors({
+    origin: origins.length
+      ? origins
+      : ['http://localhost:5173', 'http://127.0.0.1:5173'],
+  });
   app.enableShutdownHooks();
 
-  await app.listen(
-    Number(process.env.PORT ?? 3000),
-    '127.0.0.1',
-  );
+  await app.listen(Number(process.env.PORT ?? 3000), '127.0.0.1');
 }
 
 await bootstrap();

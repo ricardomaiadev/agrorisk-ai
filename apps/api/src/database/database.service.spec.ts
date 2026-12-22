@@ -63,4 +63,20 @@ describe('DatabaseService', () => {
 
     expect(() => new DatabaseService(config)).toThrow(key);
   });
+
+  it('passes a copy of readonly parameters to the pool and returns its result', async () => {
+    const service = new DatabaseService(new ConfigService(environment));
+    const params = Object.freeze(['RO']);
+    const result = { rows: [{ state: 'RO' }] };
+    pool.query.mockResolvedValueOnce(result);
+
+    await expect(service.query('SELECT $1 AS state', params)).resolves.toBe(
+      result,
+    );
+    expect(pool.query).toHaveBeenLastCalledWith('SELECT $1 AS state', ['RO']);
+    expect(pool.query.mock.lastCall?.[1]).not.toBe(params);
+
+    await service.query('SELECT 1');
+    expect(pool.query).toHaveBeenLastCalledWith('SELECT 1', undefined);
+  });
 });

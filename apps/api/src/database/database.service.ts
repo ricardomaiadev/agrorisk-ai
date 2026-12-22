@@ -1,6 +1,6 @@
 import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Pool } from 'pg';
+import { Pool, type QueryResult, type QueryResultRow } from 'pg';
 import {
   DATABASE_TIMEOUT_MS,
   getDatabaseConnectionConfig,
@@ -24,6 +24,13 @@ export class DatabaseService implements OnApplicationShutdown {
 
   async checkPostgis(): Promise<void> {
     await this.pool.query('SELECT PostGIS_Version()');
+  }
+
+  query<T extends QueryResultRow = QueryResultRow>(
+    text: string,
+    params?: readonly unknown[],
+  ): Promise<QueryResult<T>> {
+    return this.pool.query<T>(text, params ? [...params] : undefined);
   }
 
   async onApplicationShutdown(): Promise<void> {
