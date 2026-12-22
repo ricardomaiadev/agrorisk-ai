@@ -7,6 +7,9 @@ build/
 .vite/
 *.tsbuildinfo
 
+# Downloads and intermediates for municipal boundaries
+/.cache/municipalities/
+
 # Environment
 .env
 .env.*

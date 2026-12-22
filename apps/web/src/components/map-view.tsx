@@ -1,31 +1,151 @@
-import { Crosshair, MapPin, RotateCcw } from 'lucide-react'
-import type { LngLat, Map as LibreMap, MapMouseEvent } from 'maplibre-gl'
+import { Crosshair, Filter, Loader2, MapPin, RotateCcw } from 'lucide-react'
+import type {
+  GeoJSONSource,
+  LngLat,
+  Map as LibreMap,
+  MapLayerMouseEvent,
+  MapMouseEvent,
+} from 'maplibre-gl'
 import maplibre from 'maplibre-gl/dist/maplibre-gl-csp.js'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-csp-worker.js?url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import type {
+  BBox,
+  MunicipalitiesFeatureCollection,
+  MunicipalityFeature,
+} from '@/types/municipality'
 
 maplibre.setWorkerUrl(workerUrl)
+
+const SOURCE_ID = 'municipalities'
+const FILL_LAYER_ID = 'municipalities-fill'
+const OUTLINE_LAYER_ID = 'municipalities-outline'
+
+const EMPTY_FEATURE_COLLECTION: MunicipalitiesFeatureCollection = {
+  type: 'FeatureCollection',
+  metadata: {
+    crs: 'EPSG:4326',
+    count: 0,
+    sourceYear: null,
+    filters: {
+      state: 'RO',
+      year: null,
+      q: null,
+      bbox: null,
+      point: null,
+      simplify: 0,
+    },
+  },
+  features: [],
+}
 
 const coordinateFormat = new Intl.NumberFormat('pt-BR', {
   minimumFractionDigits: 5,
   maximumFractionDigits: 5,
 })
 
+const areaFormat = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+
+type GeoJsonInput = Parameters<GeoJSONSource['setData']>[0]
+
+type HoveredInfo = {
+  ibgeCode: string
+  name: string
+  stateAbbr: string
+  areaKm2: number | null
+}
+
 type MapViewProps = {
   initialCenter: [longitude: number, latitude: number]
   initialZoom: number
   locationLabel: string
   styleUrl: string
+  featureCollection: MunicipalitiesFeatureCollection | null
+  stateBbox: BBox | null
+  selectedMunicipality: MunicipalityFeature | null
+  layerVisible: boolean
+  focusRequest: { bbox: BBox; nonce: number } | null
+  isLoadingData: boolean
+  isPointLookupPending: boolean
+  pointLookupNote: string | null
+  onMapClickPoint: (lng: number, lat: number, renderedIbgeCode: string | null) => void
+  onFilterByViewport: (bbox: BBox) => void
+  onResetView: () => void
 }
 
-export function MapView({ initialCenter, initialZoom, locationLabel, styleUrl }: MapViewProps) {
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+function setLayerVisibility(instance: LibreMap, visible: boolean) {
+  const visibility = visible ? 'visible' : 'none'
+  if (instance.getLayer(FILL_LAYER_ID)) {
+    instance.setLayoutProperty(FILL_LAYER_ID, 'visibility', visibility)
+  }
+  if (instance.getLayer(OUTLINE_LAYER_ID)) {
+    instance.setLayoutProperty(OUTLINE_LAYER_ID, 'visibility', visibility)
+  }
+}
+
+export function MapView({
+  initialCenter,
+  initialZoom,
+  locationLabel,
+  styleUrl,
+  featureCollection,
+  stateBbox,
+  selectedMunicipality,
+  layerVisible,
+  focusRequest,
+  isLoadingData,
+  isPointLookupPending,
+  pointLookupNote,
+  onMapClickPoint,
+  onFilterByViewport,
+  onResetView,
+}: MapViewProps) {
   const [longitude, latitude] = initialCenter
   const container = useRef<HTMLDivElement>(null)
-  const map = useRef<LibreMap>(null)
+  const map = useRef<LibreMap | null>(null)
+  const styleReady = useRef(false)
+  const hoveredIdRef = useRef<string | null>(null)
+  const selectedIdRef = useRef<string | null>(null)
+  const latestDataRef = useRef<MunicipalitiesFeatureCollection>(
+    featureCollection ?? EMPTY_FEATURE_COLLECTION,
+  )
+  const latestVisibleRef = useRef(layerVisible)
+  const latestSelectedIdRef = useRef<string | null>(
+    selectedMunicipality?.properties.ibgeCode ?? null,
+  )
+  const onMapClickPointRef = useRef(onMapClickPoint)
+
   const [coordinate, setCoordinate] = useState<LngLat | null>(null)
+  const [hovered, setHovered] = useState<HoveredInfo | null>(null)
   const [mapError, setMapError] = useState(false)
+
+  useEffect(() => {
+    onMapClickPointRef.current = onMapClickPoint
+  }, [onMapClickPoint])
+
+  useEffect(() => {
+    latestDataRef.current = featureCollection ?? EMPTY_FEATURE_COLLECTION
+    latestVisibleRef.current = layerVisible
+    latestSelectedIdRef.current = selectedMunicipality?.properties.ibgeCode ?? null
+  }, [featureCollection, layerVisible, selectedMunicipality])
+
+  const clearHoverState = (instance: LibreMap) => {
+    instance.getCanvas().style.cursor = ''
+    if (hoveredIdRef.current && instance.getSource(SOURCE_ID)) {
+      instance.setFeatureState({ source: SOURCE_ID, id: hoveredIdRef.current }, { hover: false })
+    }
+    hoveredIdRef.current = null
+    setHovered(null)
+  }
 
   useEffect(() => {
     if (!container.current) return
@@ -37,8 +157,9 @@ export function MapView({ initialCenter, initialZoom, locationLabel, styleUrl }:
         style: styleUrl,
         center: [longitude, latitude],
         zoom: initialZoom,
+        renderWorldCopies: false,
         attributionControl: {
-          customAttribution: '<a href="https://maplibre.org/">MapLibre</a>',
+          customAttribution: '<a href="https://maplibre.org/">MapLibre</a> | Malha: IBGE',
         },
         locale: {
           'Map.Title': 'Mapa interativo',
@@ -54,66 +175,344 @@ export function MapView({ initialCenter, initialZoom, locationLabel, styleUrl }:
     }
 
     map.current = instance
+    styleReady.current = false
     instance.addControl(new maplibre.NavigationControl(), 'top-right')
     instance.addControl(new maplibre.ScaleControl({ unit: 'metric' }), 'bottom-left')
 
-    const selectCoordinate = ({ lngLat }: MapMouseEvent) => setCoordinate(lngLat.wrap())
-    const clearError = () => setMapError(false)
-    const showError = () => {
+    const applySelectedState = (nextSelectedId: string | null) => {
+      if (!instance.getSource(SOURCE_ID)) return
+      if (selectedIdRef.current && selectedIdRef.current !== nextSelectedId) {
+        instance.setFeatureState({ source: SOURCE_ID, id: selectedIdRef.current }, { selected: false })
+      }
+      if (nextSelectedId) {
+        instance.setFeatureState({ source: SOURCE_ID, id: nextSelectedId }, { selected: true })
+      }
+      selectedIdRef.current = nextSelectedId
+    }
+
+    const ensureMunicipalitiesLayers = () => {
+      if (!instance.getSource(SOURCE_ID)) {
+        instance.addSource(SOURCE_ID, {
+          type: 'geojson',
+          data: latestDataRef.current as unknown as GeoJsonInput,
+          promoteId: 'ibgeCode',
+        })
+      }
+
+      if (!instance.getLayer(FILL_LAYER_ID)) {
+        instance.addLayer({
+          id: FILL_LAYER_ID,
+          type: 'fill',
+          source: SOURCE_ID,
+          paint: {
+            'fill-color': [
+              'case',
+              ['boolean', ['feature-state', 'selected'], false],
+              '#0b4c32',
+              ['boolean', ['feature-state', 'hover'], false],
+              '#15803d',
+              '#107343',
+            ],
+            'fill-opacity': [
+              'case',
+              ['boolean', ['feature-state', 'selected'], false],
+              0.42,
+              ['boolean', ['feature-state', 'hover'], false],
+              0.28,
+              0.14,
+            ],
+          },
+        })
+      }
+
+      if (!instance.getLayer(OUTLINE_LAYER_ID)) {
+        instance.addLayer({
+          id: OUTLINE_LAYER_ID,
+          type: 'line',
+          source: SOURCE_ID,
+          paint: {
+            'line-color': [
+              'case',
+              ['boolean', ['feature-state', 'selected'], false],
+              '#062e1e',
+              ['boolean', ['feature-state', 'hover'], false],
+              '#0b4c32',
+              '#14532d',
+            ],
+            'line-width': [
+              'case',
+              ['boolean', ['feature-state', 'selected'], false],
+              3,
+              ['boolean', ['feature-state', 'hover'], false],
+              2,
+              1.15,
+            ],
+            'line-opacity': 0.9,
+          },
+        })
+      }
+
+      setLayerVisibility(instance, latestVisibleRef.current)
+      applySelectedState(latestSelectedIdRef.current)
+    }
+
+    const handleMouseMove = (event: MapLayerMouseEvent) => {
+      const feature = event.features?.[0]
+      if (!feature) return
+      const ibgeCode =
+        typeof feature.properties?.ibgeCode === 'string' ? feature.properties.ibgeCode : null
+
+      if (!ibgeCode) return
+
+      instance.getCanvas().style.cursor = 'pointer'
+      if (hoveredIdRef.current === ibgeCode) return
+
+      if (hoveredIdRef.current) {
+        instance.setFeatureState({ source: SOURCE_ID, id: hoveredIdRef.current }, { hover: false })
+      }
+      hoveredIdRef.current = ibgeCode
+      instance.setFeatureState({ source: SOURCE_ID, id: ibgeCode }, { hover: true })
+
+      const name = typeof feature.properties?.name === 'string' ? feature.properties.name : ibgeCode
+      const stateAbbr =
+        typeof feature.properties?.stateAbbr === 'string' ? feature.properties.stateAbbr : 'RO'
+      const rawArea = feature.properties?.areaKm2
+      const areaKm2 = typeof rawArea === 'number' ? rawArea : Number.isFinite(Number(rawArea)) ? Number(rawArea) : null
+
+      setHovered((previous) =>
+        previous?.ibgeCode === ibgeCode ? previous : { ibgeCode, name, stateAbbr, areaKm2 },
+      )
+    }
+
+    const handleMouseLeave = () => {
+      instance.getCanvas().style.cursor = ''
+      if (hoveredIdRef.current && instance.getSource(SOURCE_ID)) {
+        instance.setFeatureState({ source: SOURCE_ID, id: hoveredIdRef.current }, { hover: false })
+      }
+      hoveredIdRef.current = null
+      setHovered(null)
+    }
+
+    const handleMapClick = (event: MapMouseEvent) => {
+      const wrapped = event.lngLat.wrap()
+      setCoordinate(wrapped)
+
+      let renderedIbgeCode: string | null = null
+      if (styleReady.current && instance.getLayer(FILL_LAYER_ID)) {
+        const hits = instance.queryRenderedFeatures(event.point, { layers: [FILL_LAYER_ID] })
+        const code = hits[0]?.properties?.ibgeCode
+        if (typeof code === 'string') {
+          renderedIbgeCode = code
+        }
+      }
+
+      onMapClickPointRef.current(wrapped.lng, wrapped.lat, renderedIbgeCode)
+    }
+
+    const handleLoad = () => {
+      setMapError(false)
+      styleReady.current = true
+      ensureMunicipalitiesLayers()
+      instance.on('mousemove', FILL_LAYER_ID, handleMouseMove)
+      instance.on('mouseleave', FILL_LAYER_ID, handleMouseLeave)
+    }
+
+    const handleError = () => {
       if (!instance.isStyleLoaded()) setMapError(true)
     }
 
-    instance.on('click', selectCoordinate)
-    instance.on('load', clearError)
-    instance.on('error', showError)
+    const handleIdle = () => {
+      if (instance.isStyleLoaded()) setMapError(false)
+    }
+
+    instance.on('click', handleMapClick)
+    instance.on('load', handleLoad)
+    instance.on('error', handleError)
+    instance.on('idle', handleIdle)
 
     return () => {
-      instance.off('click', selectCoordinate)
-      instance.off('load', clearError)
-      instance.off('error', showError)
+      styleReady.current = false
+      hoveredIdRef.current = null
+      selectedIdRef.current = null
+      instance.off('click', handleMapClick)
+      instance.off('mousemove', FILL_LAYER_ID, handleMouseMove)
+      instance.off('mouseleave', FILL_LAYER_ID, handleMouseLeave)
+      instance.off('load', handleLoad)
+      instance.off('error', handleError)
+      instance.off('idle', handleIdle)
       instance.remove()
       map.current = null
     }
   }, [initialZoom, latitude, longitude, styleUrl])
 
-  function resetCamera() {
-    map.current?.easeTo({ center: [longitude, latitude], zoom: initialZoom, bearing: 0, pitch: 0 })
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || !styleReady.current) return
+
+    clearHoverState(instance)
+    const source = instance.getSource(SOURCE_ID) as GeoJSONSource | undefined
+    if (source) {
+      source.setData((featureCollection ?? EMPTY_FEATURE_COLLECTION) as unknown as GeoJsonInput)
+    }
+  }, [featureCollection])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || !styleReady.current) return
+    if (!layerVisible) {
+      clearHoverState(instance)
+    }
+    setLayerVisibility(instance, layerVisible)
+  }, [layerVisible])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || !styleReady.current || !instance.getSource(SOURCE_ID)) return
+
+    const nextId = selectedMunicipality?.properties.ibgeCode ?? null
+    if (selectedIdRef.current && selectedIdRef.current !== nextId) {
+      instance.setFeatureState({ source: SOURCE_ID, id: selectedIdRef.current }, { selected: false })
+    }
+    if (nextId) {
+      instance.setFeatureState({ source: SOURCE_ID, id: nextId }, { selected: true })
+    }
+    selectedIdRef.current = nextId
+  }, [selectedMunicipality, featureCollection])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || !focusRequest) return
+
+    const [minLng, minLat, maxLng, maxLat] = focusRequest.bbox
+    instance.fitBounds(
+      [
+        [minLng, minLat],
+        [maxLng, maxLat],
+      ],
+      { padding: 48, duration: 700, maxZoom: 11 },
+    )
+  }, [focusRequest])
+
+  function handleResetCamera() {
+    onResetView()
+    if (!map.current) return
+    if (stateBbox) {
+      const [minLng, minLat, maxLng, maxLat] = stateBbox
+      map.current.fitBounds(
+        [
+          [minLng, minLat],
+          [maxLng, maxLat],
+        ],
+        { padding: 36, duration: 700, maxZoom: 10, bearing: 0, pitch: 0 },
+      )
+      return
+    }
+    map.current.easeTo({ center: [longitude, latitude], zoom: initialZoom, bearing: 0, pitch: 0 })
+  }
+
+  function handleFilterCurrentViewport() {
+    const instance = map.current
+    if (!instance) return
+    const bounds = instance.getBounds()
+    const bbox: BBox = [
+      clamp(bounds.getWest(), -180, 180),
+      clamp(bounds.getSouth(), -90, 90),
+      clamp(bounds.getEast(), -180, 180),
+      clamp(bounds.getNorth(), -90, 90),
+    ]
+    if (bbox[0] < bbox[2] && bbox[1] < bbox[3]) {
+      onFilterByViewport(bbox)
+    }
   }
 
   return (
-    <section className="flex min-h-0 w-full flex-col" aria-label="Visualização cartográfica">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Visualização cartográfica">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2 sm:px-6">
         <div className="flex items-center gap-2 text-sm font-semibold text-primary sm:text-base">
           <MapPin className="size-4 shrink-0" aria-hidden="true" />
-          <span>{locationLabel}</span>
+          <span>{selectedMunicipality ? `${selectedMunicipality.properties.name}, ${selectedMunicipality.properties.stateAbbr}` : locationLabel}</span>
+          {isLoadingData && (
+            <Loader2 className="size-4 animate-spin text-primary/70" aria-label="Carregando dados" />
+          )}
         </div>
-        <Button type="button" variant="outline" className="border-primary/40 text-primary" onClick={resetCamera}>
-          <RotateCcw aria-hidden="true" />
-          Voltar à posição inicial
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="border-primary/40 text-primary"
+            onClick={handleFilterCurrentViewport}
+          >
+            <Filter className="size-3.5" aria-hidden="true" />
+            Filtrar área visível
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="border-primary/40 text-primary"
+            onClick={handleResetCamera}
+          >
+            <RotateCcw className="size-3.5" aria-hidden="true" />
+            Enquadrar Rondônia
+          </Button>
+        </div>
       </div>
 
-      <div className="relative min-h-0 flex-1 bg-[#e7eee4]">
+      <div className="relative min-h-56 flex-1 bg-[#e7eee4]">
         <div className="absolute inset-0">
           <div ref={container} className="map-view h-full w-full" />
         </div>
+
+        {hovered && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute top-3 left-3 z-10 rounded-lg border border-primary/25 bg-background/95 px-3 py-2 text-xs shadow-md backdrop-blur-xs"
+          >
+            <p className="font-semibold text-primary">
+              {hovered.name} <span className="font-normal text-muted-foreground">({hovered.stateAbbr})</span>
+            </p>
+            <p className="mt-0.5 text-muted-foreground tabular-nums">
+              IBGE {hovered.ibgeCode}
+              {hovered.areaKm2 !== null ? ` • ${areaFormat.format(hovered.areaKm2)} km²` : ''}
+            </p>
+          </div>
+        )}
+
         {mapError && (
-          <p role="alert" className="pointer-events-none absolute inset-x-12 top-4 mx-auto w-fit rounded-md bg-background px-3 py-2 text-center text-sm shadow">
+          <p
+            role="alert"
+            className="pointer-events-none absolute inset-x-12 top-4 z-10 mx-auto w-fit rounded-md bg-background px-3 py-2 text-center text-sm shadow"
+          >
             Não foi possível carregar o mapa-base.
           </p>
         )}
       </div>
 
-      <footer className="flex min-h-10 shrink-0 items-center gap-2 border-t border-border bg-background px-4 py-2 text-sm sm:px-6">
-        <Crosshair className="size-4 shrink-0 text-primary" aria-hidden="true" />
-        <output aria-live="polite" className="flex flex-wrap gap-x-5 tabular-nums">
-          {coordinate ? (
-            <>
-              <span>Latitude <strong>{coordinateFormat.format(coordinate.lat)}°</strong></span>
-              <span>Longitude <strong>{coordinateFormat.format(coordinate.lng)}°</strong></span>
-            </>
-          ) : 'Clique no mapa para ver as coordenadas.'}
-        </output>
+      <footer className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border bg-background px-4 py-2 text-sm sm:px-6">
+        <div className="flex items-center gap-2">
+          <Crosshair className="size-4 shrink-0 text-primary" aria-hidden="true" />
+          <output aria-live="polite" className="flex flex-wrap gap-x-5 tabular-nums">
+            {coordinate ? (
+              <>
+                <span>
+                  Latitude <strong>{coordinateFormat.format(coordinate.lat)}°</strong>
+                </span>
+                <span>
+                  Longitude <strong>{coordinateFormat.format(coordinate.lng)}°</strong>
+                </span>
+              </>
+            ) : (
+              'Clique em um município no mapa para inspecionar.'
+            )}
+          </output>
+        </div>
+        {(isPointLookupPending || pointLookupNote) && (
+          <span className="text-xs text-muted-foreground">
+            {isPointLookupPending ? 'Consultando ponto no PostGIS...' : pointLookupNote}
+          </span>
+        )}
       </footer>
     </section>
   )
