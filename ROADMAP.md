@@ -2,7 +2,7 @@
 
 ## Objetivo
 
-O **AgroRisk AI** é uma plataforma de inteligência geoespacial e análise de risco agrícola e socioambiental. Partindo da malha municipal oficial de Rondônia (`EPSG:4674` no PostGIS, exposta em `EPSG:4326`), o projeto evolui de forma incremental para gestão de imóveis rurais, sobreposição de camadas socioambientais, motor determinístico e explicável de risco, engenharia de dados, relatórios históricos e camada assistiva de inteligência artificial.
+O **AgroRisk AI** é um projeto autoral de portfólio e aprendizado voltado à inteligência geoespacial e análise de risco agrícola e socioambiental. A arquitetura suporta cobertura nacional de forma progressiva (usando Rondônia apenas como conjunto inicial para desenvolvimento e validação), combinando operações geoespaciais determinísticas e verificáveis em PostGIS (`EPSG:4674` → GeoJSON `EPSG:4326`) com evolução incremental para imóveis rurais, camadas socioambientais, motor explicável de risco, engenharia de dados, relatórios históricos, sensoriamento remoto, inteligência climática e IA assistiva fundamentada em ferramentas do sistema.
 
 ## Legenda e regra de atualização
 
@@ -18,7 +18,7 @@ O **AgroRisk AI** é uma plataforma de inteligência geoespacial e análise de r
 |---|---|---|---|
 | `v0.1.0` | Fundação tecnológica | `[x]` Concluída | Tag `v0.1.0` (`44b1f75`) |
 | `v0.2.0` | Inteligência geoespacial | `[x]` Concluída | Tag `v0.2.0` (merge `dev` → `main`) |
-| `v0.3.0` | Imóveis rurais e áreas de interesse | `[ ]` Pendente | Não iniciada |
+| `v0.3.0` | Imóveis rurais e áreas de interesse | `[x]` Concluída | Tag `v0.3.0` (merge `dev` → `main`) |
 | `v0.4.0` | Camadas socioambientais | `[ ]` Pendente | Não iniciada |
 | `v0.5.0` | Motor de análise de riscos | `[ ]` Pendente | Não iniciada |
 | `v0.6.0` | Engenharia de dados | `[ ]` Pendente | Não iniciada |
@@ -50,14 +50,15 @@ O **AgroRisk AI** é uma plataforma de inteligência geoespacial e análise de r
 - [x] Validação visual interativa no navegador (`http://127.0.0.1:5175/`): 52 municípios renderizados em `EPSG:4326` (HTTP `200` `application/geo+json`, `0` erros e `0` avisos no console), busca/seleção, filtro `bbox`, hover, clique ponto-no-polígono (`ST_Covers`), alternância de camada e responsividade mobile (`390x844`) comprovados.
 - [x] Aprovação humana para push, merge em `main` e criação da tag `v0.2.0`.
 
-## v0.3.0 — Imóveis rurais e áreas de interesse `[ ]`
+## v0.3.0 — Imóveis rurais e áreas de interesse `[x]`
 
-**Critérios de conclusão:**
+**Conclusão comprovada:** tag `v0.3.0` em `main`, incluindo diretrizes permanentes e análise do CAR (`b668e9f`), desacoplamento nacional e módulo completo de áreas/imóveis rurais (`222b579`), migração PostGIS `002`, revisão independente do Codex, 197 testes unitários, 42 e2e e validação visual desktop/mobile.
 
-- [ ] Modelo e migração PostGIS (`EPSG:4674`, índice GiST) para imóveis rurais e áreas de interesse (AOIs).
-- [ ] Endpoints CRUD e espaciais com validação geométrica, cálculo de área geodésica e associação automática aos municípios de interseção.
-- [ ] Fluxo no MapLibre para cadastro (desenho e/ou upload GeoJSON), listagem, seleção e edição/remoção de imóveis/AOIs.
-- [ ] Testes unitários, HTTP e2e e verificação das consultas espaciais no PostGIS real.
+- [x] **Entrega 1:** Desacoplamento estrutural de Rondônia (cobertura nacional progressiva no importador, API e frontend) e avaliação técnica/legal dos dados públicos do CAR ([docs/car-viability.md](docs/car-viability.md)) — commits `b668e9f` e `222b579`.
+- [x] **Entrega 2:** Modelo e migração PostGIS (`002_create_areas_of_interest.sql`, `EPSG:4674`, índice GiST) + API CRUD/espacial `/areas` (distinção `drawn`/`imported` vs `car_official`, validação geométrica, área em hectares, municípios intersectados e status topológico de cobertura territorial) — implementada via Codex, migração aplicada, bugs reais (`overlaps` e CORS `PATCH`/`DELETE`) corrigidos, validada com 197 testes unitários, 42 e2e, `tsc --noEmit` completo e PostGIS real — commit `222b579`.
+- [x] **Entrega 3:** Interface MapLibre (`apps/web`) para desenho de polígonos (clique e teclado), importação GeoJSON (`máx. 512 KB`, até `10.000` vértices), listagem, seleção, edição segura (metadados preservando geometria ou substituição explícita), remoção, área em hectares, municípios intersectados, aviso explícito de cobertura territorial e atribuição compacta no mobile — commit `222b579`.
+- [x] **Entrega 4:** Governança controlada de `car_official` (código canônico + fonte oficial obrigatória, sem importação nacional massiva), revisão independente do Codex (`01a2a469-9c93-7990-85e1-097c41e73f7c`) com achados relevantes corrigidos, verificação topológica no PostGIS real (`full`, `partial`, `outside_coverage`, fallback `tiny_sub_micro`) e validação visual/funcional/responsiva (`1280x800` e `390x844`) no navegador (`0` erros, `0` avisos, `0` issues no DevTools) — commit `222b579`.
+- [x] Aprovação humana para commit, push, merge em `main` e criação da tag `v0.3.0`.
 
 ## v0.4.0 — Camadas socioambientais `[ ]`
 
