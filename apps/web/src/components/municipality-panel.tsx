@@ -27,6 +27,7 @@ const coordFormat = new Intl.NumberFormat('pt-BR', {
 type MunicipalityPanelProps = {
   features: MunicipalityFeature[]
   totalCount: number
+  loadedStates: string[]
   sourceYear: number | null
   searchQuery: string
   onSearchChange: (value: string) => void
@@ -46,6 +47,7 @@ type MunicipalityPanelProps = {
 export function MunicipalityPanel({
   features,
   totalCount,
+  loadedStates,
   sourceYear,
   searchQuery,
   onSearchChange,
@@ -62,22 +64,28 @@ export function MunicipalityPanel({
   onRetry,
 }: MunicipalityPanelProps) {
   return (
-    <aside
-      aria-label="Painel de municípios de Rondônia"
-      className="flex max-h-[42dvh] min-h-0 w-full shrink-0 flex-col border-b border-border bg-background md:h-full md:max-h-none md:w-88 md:border-r md:border-b-0 lg:w-96"
+    <div
+      aria-label="Painel de municípios"
+      className="flex min-h-0 flex-1 flex-col"
     >
       <div className="flex flex-col gap-3 border-b border-border p-4">
         <div className="flex items-start justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold tracking-tight text-foreground">
-              Municípios de Rondônia
+              Malha Municipal
             </h2>
             <p className="text-xs text-muted-foreground">
               {isLoading
                 ? 'Carregando malha GeoJSON (EPSG:4326)...'
                 : `${features.length} ${features.length === 1 ? 'município exibido' : 'municípios exibidos'}${
                     totalCount > 0 && features.length !== totalCount ? ` de ${totalCount}` : ''
-                  }${sourceYear ? ` • IBGE ${sourceYear}` : ''}`}
+                  }${loadedStates.length > 0 ? ` • ${loadedStates.join(', ')}` : ''}${
+                    sourceYear
+                      ? ` • IBGE ${sourceYear}`
+                      : features.length > 0
+                        ? ' • múltiplas edições IBGE'
+                        : ''
+                  }`}
             </p>
           </div>
           <Button
@@ -285,6 +293,6 @@ export function MunicipalityPanel({
           )}
         </div>
       </div>
-    </aside>
+    </div>
   )
 }

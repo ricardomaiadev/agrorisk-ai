@@ -6,6 +6,19 @@ Este arquivo define apenas invariantes válidos para todo o monorepo.
 - O escopo, critérios de conclusão e progresso oficial estão em `ROADMAP.md`.
 - O fluxo reutilizável de orquestração multiagente está em `.agents/skills/orchestrate/SKILL.md`.
 
+## Diretrizes permanentes do projeto
+
+- Projeto autoral de portfólio, aprendizado e consolidação técnica em agronegócio, geoprocessamento, engenharia de software, engenharia de dados e inteligência artificial.
+- Independência e conformidade: priorizar código desenvolvido de forma independente, dados públicos autorizados e referências verificáveis; não utilizar códigos, documentos ou metodologias confidenciais de terceiros.
+- Open source e execução local: priorizar tecnologias open source, fontes gratuitas e execução local; qualquer dependência paga exige justificativa e aprovação humana prévia.
+- Cobertura nacional progressiva: arquitetura sem dependências estruturais de Rondônia (RO permanece apenas como conjunto inicial para desenvolvimento e validação); expandir bases geográficas progressivamente, evitando importações massivas prematuras.
+- Determinismo e transparência de cobertura: operações geoespaciais devem ser determinísticas e verificáveis (futuramente a IA utilizará ferramentas do sistema para executar, interpretar e contextualizar análises baseadas em evidências); informar explicitamente quando uma área estiver fora da cobertura territorial dos dados importados, sem interpretar ausência de dados como ausência de ocorrências.
+- Evolução controlada: incorporar sensoriamento remoto e inteligência climática progressivamente nas versões futuras, sem ampliar o escopo atual.
+- Arquitetura híbrida de dados geoespaciais: priorizar consultas sob demanda a APIs e geosserviços públicos oficiais (WFS, OGC API Features, ArcGIS REST, STAC, WCS e protocolos aplicáveis), evitando o armazenamento integral de grandes bases geográficas.
+- Papel do PostgreSQL/PostGIS: utilizar para dados territoriais de referência, áreas de interesse, processamento espacial, resultados, evidências e persistência seletiva.
+- Restrição a cargas volumosas: bases como CAR, PRODES, DETER e imagens de satélite não devem ser importadas integralmente sem justificativa técnica e aprovação explícita; quando não houver serviço público adequado, avaliar importações seletivas por região ou período.
+- Governança de fontes e cobertura: priorizar serviços gratuitos e autorizados, respeitando licenças, limites de consumo, disponibilidade e rastreabilidade; diferenciar ausência de ocorrências de indisponibilidade ou cobertura insuficiente da fonte.
+
 ## Arquitetura e comandos
 
 - Monorepo npm Workspaces (`apps/*`), Node.js `24.x`, TypeScript `6`:

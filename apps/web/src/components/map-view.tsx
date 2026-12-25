@@ -12,6 +12,11 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import type {
+  AreaFeature,
+  AreaGeometryInput,
+  AreasFeatureCollection,
+} from '@/types/area'
+import type {
   BBox,
   MunicipalitiesFeatureCollection,
   MunicipalityFeature,
@@ -23,6 +28,86 @@ const SOURCE_ID = 'municipalities'
 const FILL_LAYER_ID = 'municipalities-fill'
 const OUTLINE_LAYER_ID = 'municipalities-outline'
 
+const AREAS_SOURCE_ID = 'areas'
+const AREAS_FILL_LAYER_ID = 'areas-fill'
+const AREAS_OUTLINE_LAYER_ID = 'areas-outline'
+
+const DRAW_SOURCE_ID = 'draw-preview'
+const DRAW_FILL_LAYER_ID = 'draw-preview-fill'
+const DRAW_LINE_LAYER_ID = 'draw-preview-line'
+const DRAW_POINTS_LAYER_ID = 'draw-preview-points'
+
+const EMPTY_AREAS_COLLECTION: AreasFeatureCollection = {
+  type: 'FeatureCollection',
+  metadata: {
+    crs: 'EPSG:4326',
+    count: 0,
+    filters: {
+      origin: null,
+      q: null,
+      bbox: null,
+    },
+  },
+  features: [],
+}
+
+const EMPTY_DRAW_COLLECTION = {
+  type: 'FeatureCollection' as const,
+  features: [],
+}
+
+function buildDrawGeoJson(
+  vertices: [number, number][],
+  draftGeometry: AreaGeometryInput | null,
+) {
+  if (draftGeometry) {
+    return {
+      type: 'FeatureCollection' as const,
+      features: [
+        {
+          type: 'Feature' as const,
+          properties: {},
+          geometry: draftGeometry,
+        },
+      ],
+    }
+  }
+  if (vertices.length === 0) return EMPTY_DRAW_COLLECTION
+
+  const features: Array<{
+    type: 'Feature'
+    properties: Record<string, never>
+    geometry:
+      | { type: 'Point'; coordinates: [number, number] }
+      | { type: 'LineString'; coordinates: [number, number][] }
+      | { type: 'Polygon'; coordinates: [number, number][][] }
+  }> = vertices.map((coord) => ({
+    type: 'Feature',
+    properties: {},
+    geometry: { type: 'Point', coordinates: coord },
+  }))
+
+  if (vertices.length >= 2) {
+    features.push({
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'LineString', coordinates: vertices },
+    })
+  }
+  if (vertices.length >= 3) {
+    features.push({
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[...vertices, vertices[0]!]],
+      },
+    })
+  }
+
+  return { type: 'FeatureCollection' as const, features }
+}
+
 const EMPTY_FEATURE_COLLECTION: MunicipalitiesFeatureCollection = {
   type: 'FeatureCollection',
   metadata: {
@@ -30,7 +115,7 @@ const EMPTY_FEATURE_COLLECTION: MunicipalitiesFeatureCollection = {
     count: 0,
     sourceYear: null,
     filters: {
-      state: 'RO',
+      state: null,
       year: null,
       q: null,
       bbox: null,
@@ -66,7 +151,7 @@ type MapViewProps = {
   locationLabel: string
   styleUrl: string
   featureCollection: MunicipalitiesFeatureCollection | null
-  stateBbox: BBox | null
+  coverageBbox: BBox | null
   selectedMunicipality: MunicipalityFeature | null
   layerVisible: boolean
   focusRequest: { bbox: BBox; nonce: number } | null
@@ -76,6 +161,15 @@ type MapViewProps = {
   onMapClickPoint: (lng: number, lat: number, renderedIbgeCode: string | null) => void
   onFilterByViewport: (bbox: BBox) => void
   onResetView: () => void
+  areasCollection: AreasFeatureCollection | null
+  selectedArea: AreaFeature | null
+  areasInteractive: boolean
+  onSelectArea: (areaId: string) => void
+  isDrawing: boolean
+  drawVertices: [number, number][]
+  draftGeometry: AreaGeometryInput | null
+  addCenterVertexNonce: number
+  onAddDrawVertex: (coord: [number, number]) => void
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -98,7 +192,7 @@ export function MapView({
   locationLabel,
   styleUrl,
   featureCollection,
-  stateBbox,
+  coverageBbox,
   selectedMunicipality,
   layerVisible,
   focusRequest,
@@ -108,6 +202,15 @@ export function MapView({
   onMapClickPoint,
   onFilterByViewport,
   onResetView,
+  areasCollection,
+  selectedArea,
+  areasInteractive,
+  onSelectArea,
+  isDrawing,
+  drawVertices,
+  draftGeometry,
+  addCenterVertexNonce,
+  onAddDrawVertex,
 }: MapViewProps) {
   const [longitude, latitude] = initialCenter
   const container = useRef<HTMLDivElement>(null)
@@ -115,14 +218,24 @@ export function MapView({
   const styleReady = useRef(false)
   const hoveredIdRef = useRef<string | null>(null)
   const selectedIdRef = useRef<string | null>(null)
+  const selectedAreaIdRef = useRef<string | null>(null)
   const latestDataRef = useRef<MunicipalitiesFeatureCollection>(
     featureCollection ?? EMPTY_FEATURE_COLLECTION,
   )
+  const latestAreasRef = useRef<AreasFeatureCollection>(
+    areasCollection ?? EMPTY_AREAS_COLLECTION,
+  )
+  const latestSelectedAreaIdRef = useRef<string | null>(selectedArea?.properties.id ?? null)
   const latestVisibleRef = useRef(layerVisible)
   const latestSelectedIdRef = useRef<string | null>(
     selectedMunicipality?.properties.ibgeCode ?? null,
   )
+  const latestDrawRef = useRef(buildDrawGeoJson(drawVertices, draftGeometry))
+  const isDrawingRef = useRef(isDrawing)
+  const areasInteractiveRef = useRef(areasInteractive)
   const onMapClickPointRef = useRef(onMapClickPoint)
+  const onSelectAreaRef = useRef(onSelectArea)
+  const onAddDrawVertexRef = useRef(onAddDrawVertex)
 
   const [coordinate, setCoordinate] = useState<LngLat | null>(null)
   const [hovered, setHovered] = useState<HoveredInfo | null>(null)
@@ -130,13 +243,20 @@ export function MapView({
 
   useEffect(() => {
     onMapClickPointRef.current = onMapClickPoint
-  }, [onMapClickPoint])
+    onSelectAreaRef.current = onSelectArea
+    onAddDrawVertexRef.current = onAddDrawVertex
+    isDrawingRef.current = isDrawing
+    areasInteractiveRef.current = areasInteractive
+  }, [onMapClickPoint, onSelectArea, onAddDrawVertex, isDrawing, areasInteractive])
 
   useEffect(() => {
     latestDataRef.current = featureCollection ?? EMPTY_FEATURE_COLLECTION
+    latestAreasRef.current = areasCollection ?? EMPTY_AREAS_COLLECTION
     latestVisibleRef.current = layerVisible
     latestSelectedIdRef.current = selectedMunicipality?.properties.ibgeCode ?? null
-  }, [featureCollection, layerVisible, selectedMunicipality])
+    latestSelectedAreaIdRef.current = selectedArea?.properties.id ?? null
+    latestDrawRef.current = buildDrawGeoJson(drawVertices, draftGeometry)
+  }, [featureCollection, areasCollection, layerVisible, selectedMunicipality, selectedArea, drawVertices, draftGeometry])
 
   const clearHoverState = (instance: LibreMap) => {
     instance.getCanvas().style.cursor = ''
@@ -159,6 +279,7 @@ export function MapView({
         zoom: initialZoom,
         renderWorldCopies: false,
         attributionControl: {
+          compact: true,
           customAttribution: '<a href="https://maplibre.org/">MapLibre</a> | Malha: IBGE',
         },
         locale: {
@@ -254,6 +375,117 @@ export function MapView({
 
       setLayerVisibility(instance, latestVisibleRef.current)
       applySelectedState(latestSelectedIdRef.current)
+
+      if (!instance.getSource(AREAS_SOURCE_ID)) {
+        instance.addSource(AREAS_SOURCE_ID, {
+          type: 'geojson',
+          data: latestAreasRef.current as unknown as GeoJsonInput,
+          promoteId: 'id',
+        })
+      }
+
+      if (!instance.getLayer(AREAS_FILL_LAYER_ID)) {
+        instance.addLayer({
+          id: AREAS_FILL_LAYER_ID,
+          type: 'fill',
+          source: AREAS_SOURCE_ID,
+          paint: {
+            'fill-color': [
+              'match',
+              ['get', 'origin'],
+              'car_official',
+              '#1d4ed8',
+              '#d97706',
+            ],
+            'fill-opacity': [
+              'case',
+              ['boolean', ['feature-state', 'selected'], false],
+              0.42,
+              0.24,
+            ],
+          },
+        })
+      }
+
+      if (!instance.getLayer(AREAS_OUTLINE_LAYER_ID)) {
+        instance.addLayer({
+          id: AREAS_OUTLINE_LAYER_ID,
+          type: 'line',
+          source: AREAS_SOURCE_ID,
+          paint: {
+            'line-color': [
+              'match',
+              ['get', 'origin'],
+              'car_official',
+              '#1e3a8a',
+              '#92400e',
+            ],
+            'line-width': [
+              'case',
+              ['boolean', ['feature-state', 'selected'], false],
+              3.2,
+              2,
+            ],
+          },
+        })
+      }
+
+      if (latestSelectedAreaIdRef.current) {
+        instance.setFeatureState(
+          { source: AREAS_SOURCE_ID, id: latestSelectedAreaIdRef.current },
+          { selected: true },
+        )
+        selectedAreaIdRef.current = latestSelectedAreaIdRef.current
+      }
+
+      if (!instance.getSource(DRAW_SOURCE_ID)) {
+        instance.addSource(DRAW_SOURCE_ID, {
+          type: 'geojson',
+          data: latestDrawRef.current as unknown as GeoJsonInput,
+        })
+      }
+
+      if (!instance.getLayer(DRAW_FILL_LAYER_ID)) {
+        instance.addLayer({
+          id: DRAW_FILL_LAYER_ID,
+          type: 'fill',
+          source: DRAW_SOURCE_ID,
+          filter: ['==', ['geometry-type'], 'Polygon'],
+          paint: {
+            'fill-color': '#f59e0b',
+            'fill-opacity': 0.25,
+          },
+        })
+      }
+
+      if (!instance.getLayer(DRAW_LINE_LAYER_ID)) {
+        instance.addLayer({
+          id: DRAW_LINE_LAYER_ID,
+          type: 'line',
+          source: DRAW_SOURCE_ID,
+          filter: ['in', ['geometry-type'], ['literal', ['LineString', 'Polygon']]],
+          paint: {
+            'line-color': '#b45309',
+            'line-width': 2.5,
+            'line-dasharray': [2, 1.5],
+          },
+        })
+      }
+
+      if (!instance.getLayer(DRAW_POINTS_LAYER_ID)) {
+        instance.addLayer({
+          id: DRAW_POINTS_LAYER_ID,
+          type: 'circle',
+          source: DRAW_SOURCE_ID,
+          filter: ['==', ['geometry-type'], 'Point'],
+          paint: {
+            'circle-radius': 5,
+            'circle-color': '#ffffff',
+            'circle-stroke-color': '#b45309',
+            'circle-stroke-width': 2.5,
+          },
+        })
+      }
     }
 
     const handleMouseMove = (event: MapLayerMouseEvent) => {
@@ -275,7 +507,7 @@ export function MapView({
 
       const name = typeof feature.properties?.name === 'string' ? feature.properties.name : ibgeCode
       const stateAbbr =
-        typeof feature.properties?.stateAbbr === 'string' ? feature.properties.stateAbbr : 'RO'
+        typeof feature.properties?.stateAbbr === 'string' ? feature.properties.stateAbbr : ''
       const rawArea = feature.properties?.areaKm2
       const areaKm2 = typeof rawArea === 'number' ? rawArea : Number.isFinite(Number(rawArea)) ? Number(rawArea) : null
 
@@ -296,6 +528,22 @@ export function MapView({
     const handleMapClick = (event: MapMouseEvent) => {
       const wrapped = event.lngLat.wrap()
       setCoordinate(wrapped)
+
+      if (isDrawingRef.current) {
+        onAddDrawVertexRef.current([wrapped.lng, wrapped.lat])
+        return
+      }
+
+      if (areasInteractiveRef.current && styleReady.current && instance.getLayer(AREAS_FILL_LAYER_ID)) {
+        const areaHits = instance.queryRenderedFeatures(event.point, {
+          layers: [AREAS_FILL_LAYER_ID],
+        })
+        const areaId = areaHits[0]?.properties?.id
+        if (typeof areaId === 'string') {
+          onSelectAreaRef.current(areaId)
+          return
+        }
+      }
 
       let renderedIbgeCode: string | null = null
       if (styleReady.current && instance.getLayer(FILL_LAYER_ID)) {
@@ -334,6 +582,7 @@ export function MapView({
       styleReady.current = false
       hoveredIdRef.current = null
       selectedIdRef.current = null
+      selectedAreaIdRef.current = null
       instance.off('click', handleMapClick)
       instance.off('mousemove', FILL_LAYER_ID, handleMouseMove)
       instance.off('mouseleave', FILL_LAYER_ID, handleMouseLeave)
@@ -381,6 +630,58 @@ export function MapView({
 
   useEffect(() => {
     const instance = map.current
+    if (!instance || !styleReady.current) return
+    const source = instance.getSource(AREAS_SOURCE_ID) as GeoJSONSource | undefined
+    if (source) {
+      source.setData((areasCollection ?? EMPTY_AREAS_COLLECTION) as unknown as GeoJsonInput)
+    }
+  }, [areasCollection])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || !styleReady.current || !instance.getSource(AREAS_SOURCE_ID)) return
+    const nextId = selectedArea?.properties.id ?? null
+    if (selectedAreaIdRef.current && selectedAreaIdRef.current !== nextId) {
+      instance.setFeatureState(
+        { source: AREAS_SOURCE_ID, id: selectedAreaIdRef.current },
+        { selected: false },
+      )
+    }
+    if (nextId) {
+      instance.setFeatureState({ source: AREAS_SOURCE_ID, id: nextId }, { selected: true })
+    }
+    selectedAreaIdRef.current = nextId
+  }, [selectedArea, areasCollection])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || !styleReady.current) return
+    const source = instance.getSource(DRAW_SOURCE_ID) as GeoJSONSource | undefined
+    if (source) {
+      source.setData(buildDrawGeoJson(drawVertices, draftGeometry) as unknown as GeoJsonInput)
+    }
+  }, [drawVertices, draftGeometry])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance) return
+    if (isDrawing) {
+      clearHoverState(instance)
+      instance.getCanvas().style.cursor = 'crosshair'
+    } else {
+      instance.getCanvas().style.cursor = ''
+    }
+  }, [isDrawing])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || addCenterVertexNonce === 0 || !isDrawingRef.current) return
+    const center = instance.getCenter().wrap()
+    onAddDrawVertexRef.current([center.lng, center.lat])
+  }, [addCenterVertexNonce])
+
+  useEffect(() => {
+    const instance = map.current
     if (!instance || !focusRequest) return
 
     const [minLng, minLat, maxLng, maxLat] = focusRequest.bbox
@@ -396,8 +697,8 @@ export function MapView({
   function handleResetCamera() {
     onResetView()
     if (!map.current) return
-    if (stateBbox) {
-      const [minLng, minLat, maxLng, maxLat] = stateBbox
+    if (coverageBbox) {
+      const [minLng, minLat, maxLng, maxLat] = coverageBbox
       map.current.fitBounds(
         [
           [minLng, minLat],
@@ -454,7 +755,7 @@ export function MapView({
             onClick={handleResetCamera}
           >
             <RotateCcw className="size-3.5" aria-hidden="true" />
-            Enquadrar Rondônia
+            Enquadrar cobertura
           </Button>
         </div>
       </div>
@@ -471,7 +772,13 @@ export function MapView({
             className="pointer-events-none absolute top-3 left-3 z-10 rounded-lg border border-primary/25 bg-background/95 px-3 py-2 text-xs shadow-md backdrop-blur-xs"
           >
             <p className="font-semibold text-primary">
-              {hovered.name} <span className="font-normal text-muted-foreground">({hovered.stateAbbr})</span>
+              {hovered.name}
+              {hovered.stateAbbr ? (
+                <>
+                  {' '}
+                  <span className="font-normal text-muted-foreground">({hovered.stateAbbr})</span>
+                </>
+              ) : null}
             </p>
             <p className="mt-0.5 text-muted-foreground tabular-nums">
               IBGE {hovered.ibgeCode}
@@ -503,6 +810,10 @@ export function MapView({
                   Longitude <strong>{coordinateFormat.format(coordinate.lng)}°</strong>
                 </span>
               </>
+            ) : isDrawing ? (
+              'Clique no mapa ou use "Marcar centro" para adicionar vértices.'
+            ) : areasInteractive ? (
+              'Clique em uma área salva no mapa ou gerencie no painel.'
             ) : (
               'Clique em um município no mapa para inspecionar.'
             )}
