@@ -11,14 +11,71 @@ import {
   getDatabaseConnectionConfig,
 } from '../src/database/database.config.ts';
 
-const sourceUrl =
-  'https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/malhas_municipais/municipio_2025/UFs/RO/RO_Municipios_2025.zip';
-const sourceYear = 2025;
-const stateAbbr = 'RO';
-const expectedCount = 52;
+const UF_IBGE_PREFIX = Object.freeze({
+  AC: '12',
+  AL: '27',
+  AM: '13',
+  AP: '16',
+  BA: '29',
+  CE: '23',
+  DF: '53',
+  ES: '32',
+  GO: '52',
+  MA: '21',
+  MG: '31',
+  MS: '50',
+  MT: '51',
+  PA: '15',
+  PB: '25',
+  PE: '26',
+  PI: '22',
+  PR: '41',
+  RJ: '33',
+  RN: '24',
+  RO: '11',
+  RR: '14',
+  RS: '43',
+  SC: '42',
+  SE: '28',
+  SP: '35',
+  TO: '17',
+});
+
+const KNOWN_EXPECTED_COUNTS = Object.freeze({
+  'RO:2025': 52,
+});
+
+function readOption(flagName, envName, fallback) {
+  const prefix = `--${flagName}=`;
+  const cliArg = process.argv.slice(2).find((arg) => arg.startsWith(prefix));
+  if (cliArg) return cliArg.slice(prefix.length).trim();
+  const envValue = process.env[envName];
+  if (typeof envValue === 'string' && envValue.trim()) return envValue.trim();
+  return fallback;
+}
+
+const stateAbbr = readOption(
+  'state',
+  'MUNICIPALITIES_STATE',
+  'RO',
+).toUpperCase();
+const ufPrefix = UF_IBGE_PREFIX[stateAbbr];
+if (!ufPrefix) {
+  throw new Error(`Invalid Brazilian UF: ${stateAbbr}`);
+}
+
+const sourceYearRaw = readOption('year', 'MUNICIPALITIES_YEAR', '2025');
+const sourceYear = Number(sourceYearRaw);
+if (!/^\d{4}$/u.test(sourceYearRaw) || sourceYear < 1900 || sourceYear > 2100) {
+  throw new Error(`Invalid IBGE source year: ${sourceYearRaw}`);
+}
+
+const expectedCount = KNOWN_EXPECTED_COUNTS[`${stateAbbr}:${sourceYear}`];
+const ibgePattern = new RegExp(`^${ufPrefix}[0-9]{5}$`, 'u');
 const targetSrid = 4674;
-const layerName = 'RO_Municipios_2025';
+const layerName = `${stateAbbr}_Municipios_${sourceYear}`;
 const archiveName = `${layerName}.zip`;
+const sourceUrl = `https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/malhas_municipais/municipio_${sourceYear}/UFs/${stateAbbr}/${archiveName}`;
 const gdalImage = 'ghcr.io/osgeo/gdal:ubuntu-small-3.13.3';
 const sourceFields = ['CD_MUN', 'NM_MUN', 'SIGLA_UF'];
 const cacheDir = resolve(import.meta.dirname, '../../../.cache/municipalities');
@@ -70,7 +127,9 @@ async function getMunicipalities(directory) {
   const layer = layers?.find(({ name }) => name === layerName);
   const sourceCrs = layer?.geometryFields?.[0]?.coordinateSystem;
   if (
-    layer?.featureCount !== expectedCount ||
+    !layer?.featureCount ||
+    layer.featureCount < 1 ||
+    (expectedCount !== undefined && layer.featureCount !== expectedCount) ||
     !sourceCrs?.wkt ||
     !sourceFields.every((name) =>
       layer.fields.some((field) => field.name === name),
@@ -115,7 +174,7 @@ async function getMunicipalities(directory) {
     } = properties;
     if (
       typeof ibgeCode !== 'string' ||
-      !/^11[0-9]{5}$/u.test(ibgeCode) ||
+      !ibgePattern.test(ibgeCode) ||
       typeof name !== 'string' ||
       !name.trim() ||
       abbreviation !== stateAbbr ||
@@ -134,12 +193,15 @@ async function getMunicipalities(directory) {
     };
   });
 
+  const expectedFeatureCount = expectedCount ?? layer.featureCount;
   if (
-    municipalities.length !== expectedCount ||
+    municipalities.length !== expectedFeatureCount ||
     new Set(municipalities.map(({ ibge_code }) => ibge_code)).size !==
-      expectedCount
+      expectedFeatureCount
   ) {
-    throw new Error('Expected 52 unique municipalities for Rondônia');
+    throw new Error(
+      `Expected ${expectedFeatureCount} unique municipalities for ${stateAbbr}`,
+    );
   }
   return municipalities;
 }
@@ -183,7 +245,7 @@ async function importMunicipalities(municipalities) {
 
     const { total, ...issues } = validation;
     if (
-      total !== expectedCount ||
+      total !== municipalities.length ||
       Object.values(issues).some((count) => count !== 0)
     ) {
       throw new Error(

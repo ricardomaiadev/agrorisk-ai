@@ -101,7 +101,7 @@ export class MunicipalitiesService {
 
     const year =
       filters.year === null
-        ? `(SELECT MAX(edition.source_year) FROM geo.municipalities AS edition${state === null ? '' : ` WHERE edition.state_abbr = ${state}`})`
+        ? `(SELECT MAX(edition.source_year) FROM geo.municipalities AS edition WHERE edition.state_abbr = ${state === null ? 'm.state_abbr' : state})`
         : bind(filters.year);
     conditions.push(`m.source_year = ${year}`);
 
@@ -129,13 +129,22 @@ export class MunicipalitiesService {
       params,
     );
     const bbox = collectionBbox(features);
+    const distinctYears = new Set(
+      features.map((feature) => feature.properties.sourceYear),
+    );
+    const sourceYear =
+      distinctYears.size === 1
+        ? [...distinctYears][0]
+        : features.length === 0
+          ? (filters.year ?? null)
+          : null;
     return {
       type: 'FeatureCollection',
       ...(bbox && { bbox }),
       metadata: {
         crs: 'EPSG:4326',
         count: features.length,
-        sourceYear: features[0]?.properties.sourceYear ?? filters.year ?? null,
+        sourceYear,
         filters,
       },
       features,

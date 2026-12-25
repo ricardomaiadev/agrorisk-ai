@@ -97,7 +97,7 @@ export async function fetchMunicipalities(
 export async function fetchMunicipalityByPoint(
   lng: number,
   lat: number,
-  state = 'RO',
+  state?: string,
   signal?: AbortSignal,
   preferredIbgeCode?: string | null,
 ): Promise<MunicipalityFeature | null> {

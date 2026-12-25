@@ -189,15 +189,26 @@ describe('MunicipalitiesService', () => {
     },
   );
 
-  it('uses the latest year across states when state and year are omitted', async () => {
+  it('uses the latest year per state when state and year are omitted', async () => {
     query.mockResolvedValueOnce({ rows: [] });
     await service.findAll(parseMunicipalitiesQuery({}));
     expect(query).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining(
-        'm.source_year = (SELECT MAX(edition.source_year) FROM geo.municipalities AS edition)',
+        'm.source_year = (SELECT MAX(edition.source_year) FROM geo.municipalities AS edition WHERE edition.state_abbr = m.state_abbr)',
       ),
       [0],
     );
+  });
+
+  it('sets metadata.sourceYear to null when returned features span multiple editions', async () => {
+    query.mockResolvedValueOnce({
+      rows: [
+        { ...portoVelho, source_year: 2024 },
+        { ...portoVelho, ibge_code: '1200401', state_abbr: 'AC', source_year: 2025 },
+      ],
+    });
+    const response = await service.findAll(parseMunicipalitiesQuery({}));
+    expect(response.metadata.sourceYear).toBeNull();
   });
 
   it('returns a feature and scopes the default edition to the requested code', async () => {
