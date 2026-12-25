@@ -17,6 +17,13 @@ import type {
   AreasFeatureCollection,
 } from '@/types/area'
 import type {
+  LayerCatalogItem,
+  LayerFeature,
+  LayerFeaturesCollection,
+  LayerId,
+  LayerRuntimeState,
+} from '@/types/layer'
+import type {
   BBox,
   MunicipalitiesFeatureCollection,
   MunicipalityFeature,
@@ -54,6 +61,23 @@ const EMPTY_AREAS_COLLECTION: AreasFeatureCollection = {
 const EMPTY_DRAW_COLLECTION = {
   type: 'FeatureCollection' as const,
   features: [],
+}
+
+const EMPTY_SOCIO_COLLECTION = {
+  type: 'FeatureCollection' as const,
+  features: [],
+}
+
+function socioSourceId(layerId: LayerId): string {
+  return `socio-${layerId}`
+}
+
+function socioFillLayerId(layerId: LayerId): string {
+  return `socio-${layerId}-fill`
+}
+
+function socioOutlineLayerId(layerId: LayerId): string {
+  return `socio-${layerId}-outline`
 }
 
 function buildDrawGeoJson(
@@ -170,6 +194,12 @@ type MapViewProps = {
   draftGeometry: AreaGeometryInput | null
   addCenterVertexNonce: number
   onAddDrawVertex: (coord: [number, number]) => void
+  socioLayersCatalog: LayerCatalogItem[]
+  socioLayerStates: Record<string, LayerRuntimeState>
+  selectedLayerFeature: LayerFeature | null
+  layersInteractive: boolean
+  onSelectLayerFeature: (layerId: LayerId, featureId: string) => void
+  onViewportBboxChange: (bbox: BBox) => void
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -211,6 +241,12 @@ export function MapView({
   draftGeometry,
   addCenterVertexNonce,
   onAddDrawVertex,
+  socioLayersCatalog,
+  socioLayerStates,
+  selectedLayerFeature,
+  layersInteractive,
+  onSelectLayerFeature,
+  onViewportBboxChange,
 }: MapViewProps) {
   const [longitude, latitude] = initialCenter
   const container = useRef<HTMLDivElement>(null)
@@ -233,9 +269,15 @@ export function MapView({
   const latestDrawRef = useRef(buildDrawGeoJson(drawVertices, draftGeometry))
   const isDrawingRef = useRef(isDrawing)
   const areasInteractiveRef = useRef(areasInteractive)
+  const layersInteractiveRef = useRef(layersInteractive)
+  const socioCatalogRef = useRef(socioLayersCatalog)
+  const socioStatesRef = useRef(socioLayerStates)
+  const selectedLayerFeatureRef = useRef(selectedLayerFeature)
   const onMapClickPointRef = useRef(onMapClickPoint)
   const onSelectAreaRef = useRef(onSelectArea)
   const onAddDrawVertexRef = useRef(onAddDrawVertex)
+  const onSelectLayerFeatureRef = useRef(onSelectLayerFeature)
+  const onViewportBboxChangeRef = useRef(onViewportBboxChange)
 
   const [coordinate, setCoordinate] = useState<LngLat | null>(null)
   const [hovered, setHovered] = useState<HoveredInfo | null>(null)
@@ -245,9 +287,21 @@ export function MapView({
     onMapClickPointRef.current = onMapClickPoint
     onSelectAreaRef.current = onSelectArea
     onAddDrawVertexRef.current = onAddDrawVertex
+    onSelectLayerFeatureRef.current = onSelectLayerFeature
+    onViewportBboxChangeRef.current = onViewportBboxChange
     isDrawingRef.current = isDrawing
     areasInteractiveRef.current = areasInteractive
-  }, [onMapClickPoint, onSelectArea, onAddDrawVertex, isDrawing, areasInteractive])
+    layersInteractiveRef.current = layersInteractive
+  }, [
+    onMapClickPoint,
+    onSelectArea,
+    onAddDrawVertex,
+    onSelectLayerFeature,
+    onViewportBboxChange,
+    isDrawing,
+    areasInteractive,
+    layersInteractive,
+  ])
 
   useEffect(() => {
     latestDataRef.current = featureCollection ?? EMPTY_FEATURE_COLLECTION
@@ -256,7 +310,21 @@ export function MapView({
     latestSelectedIdRef.current = selectedMunicipality?.properties.ibgeCode ?? null
     latestSelectedAreaIdRef.current = selectedArea?.properties.id ?? null
     latestDrawRef.current = buildDrawGeoJson(drawVertices, draftGeometry)
-  }, [featureCollection, areasCollection, layerVisible, selectedMunicipality, selectedArea, drawVertices, draftGeometry])
+    socioCatalogRef.current = socioLayersCatalog
+    socioStatesRef.current = socioLayerStates
+    selectedLayerFeatureRef.current = selectedLayerFeature
+  }, [
+    featureCollection,
+    areasCollection,
+    layerVisible,
+    selectedMunicipality,
+    selectedArea,
+    drawVertices,
+    draftGeometry,
+    socioLayersCatalog,
+    socioLayerStates,
+    selectedLayerFeature,
+  ])
 
   const clearHoverState = (instance: LibreMap) => {
     instance.getCanvas().style.cursor = ''
@@ -280,7 +348,8 @@ export function MapView({
         renderWorldCopies: false,
         attributionControl: {
           compact: true,
-          customAttribution: '<a href="https://maplibre.org/">MapLibre</a> | Malha: IBGE',
+          customAttribution:
+            '<a href="https://maplibre.org/">MapLibre</a> | IBGE | ICMBio/INDE | INPE/TerraBrasilis',
         },
         locale: {
           'Map.Title': 'Mapa interativo',
@@ -534,6 +603,32 @@ export function MapView({
         return
       }
 
+      if (layersInteractiveRef.current && styleReady.current) {
+        const visibleSocioFillLayers = socioCatalogRef.current
+          .filter((item) => socioStatesRef.current[item.id]?.visible)
+          .map((item) => socioFillLayerId(item.id))
+          .filter((id) => Boolean(instance.getLayer(id)))
+          .reverse()
+        if (visibleSocioFillLayers.length > 0) {
+          const socioHits = instance.queryRenderedFeatures(event.point, {
+            layers: visibleSocioFillLayers,
+          })
+          const hit = socioHits[0]
+          const hitLayerId = hit?.properties?.layerId
+          const hitFeatureKey = hit?.properties?.featureKey
+          if (typeof hitLayerId === 'string' && typeof hitFeatureKey === 'string') {
+            const matchedCollection = socioStatesRef.current[hitLayerId]?.collection
+            const matchedFeature = matchedCollection?.features.find(
+              (feature) => feature.properties.featureKey === hitFeatureKey,
+            )
+            if (matchedFeature) {
+              onSelectLayerFeatureRef.current(hitLayerId as LayerId, matchedFeature.id)
+              return
+            }
+          }
+        }
+      }
+
       if (areasInteractiveRef.current && styleReady.current && instance.getLayer(AREAS_FILL_LAYER_ID)) {
         const areaHits = instance.queryRenderedFeatures(event.point, {
           layers: [AREAS_FILL_LAYER_ID],
@@ -557,10 +652,110 @@ export function MapView({
       onMapClickPointRef.current(wrapped.lng, wrapped.lat, renderedIbgeCode)
     }
 
+    const emitViewportBbox = () => {
+      const bounds = instance.getBounds()
+      const bbox: BBox = [
+        clamp(bounds.getWest(), -180, 180),
+        clamp(bounds.getSouth(), -90, 90),
+        clamp(bounds.getEast(), -180, 180),
+        clamp(bounds.getNorth(), -90, 90),
+      ]
+      if (bbox[0] < bbox[2] && bbox[1] < bbox[3]) {
+        onViewportBboxChangeRef.current(bbox)
+      }
+    }
+
+    const syncSocioLayers = () => {
+      const beforeLayerId = instance.getLayer(AREAS_FILL_LAYER_ID) ? AREAS_FILL_LAYER_ID : undefined
+      for (const layer of socioCatalogRef.current) {
+        const srcId = socioSourceId(layer.id)
+        const fillId = socioFillLayerId(layer.id)
+        const outlineId = socioOutlineLayerId(layer.id)
+        const state = socioStatesRef.current[layer.id]
+        const data: LayerFeaturesCollection | typeof EMPTY_SOCIO_COLLECTION =
+          state?.collection ?? EMPTY_SOCIO_COLLECTION
+        const visibility = state?.visible ? 'visible' : 'none'
+        const selectedKey =
+          selectedLayerFeatureRef.current?.properties.layerId === layer.id
+            ? selectedLayerFeatureRef.current.properties.featureKey
+            : ''
+
+        if (!instance.getSource(srcId)) {
+          instance.addSource(srcId, {
+            type: 'geojson',
+            data: data as unknown as GeoJsonInput,
+          })
+        } else {
+          const source = instance.getSource(srcId) as GeoJSONSource
+          source.setData(data as unknown as GeoJsonInput)
+        }
+
+        if (!instance.getLayer(fillId)) {
+          instance.addLayer(
+            {
+              id: fillId,
+              type: 'fill',
+              source: srcId,
+              layout: { visibility },
+              paint: {
+                'fill-color': layer.style.fillColor,
+                'fill-opacity': [
+                  'case',
+                  ['==', ['get', 'featureKey'], selectedKey],
+                  Math.min(0.62, layer.style.fillOpacity + 0.25),
+                  layer.style.fillOpacity,
+                ],
+              },
+            },
+            beforeLayerId,
+          )
+        } else {
+          instance.setLayoutProperty(fillId, 'visibility', visibility)
+          instance.setPaintProperty(fillId, 'fill-opacity', [
+            'case',
+            ['==', ['get', 'featureKey'], selectedKey],
+            Math.min(0.62, layer.style.fillOpacity + 0.25),
+            layer.style.fillOpacity,
+          ])
+        }
+
+        if (!instance.getLayer(outlineId)) {
+          instance.addLayer(
+            {
+              id: outlineId,
+              type: 'line',
+              source: srcId,
+              layout: { visibility },
+              paint: {
+                'line-color': layer.style.lineColor,
+                'line-width': [
+                  'case',
+                  ['==', ['get', 'featureKey'], selectedKey],
+                  layer.style.lineWidth + 1.8,
+                  layer.style.lineWidth,
+                ],
+              },
+            },
+            beforeLayerId,
+          )
+        } else {
+          instance.setLayoutProperty(outlineId, 'visibility', visibility)
+          instance.setPaintProperty(outlineId, 'line-width', [
+            'case',
+            ['==', ['get', 'featureKey'], selectedKey],
+            layer.style.lineWidth + 1.8,
+            layer.style.lineWidth,
+          ])
+        }
+      }
+    }
+
     const handleLoad = () => {
       setMapError(false)
       styleReady.current = true
       ensureMunicipalitiesLayers()
+      syncSocioLayers()
+      emitViewportBbox()
       instance.on('mousemove', FILL_LAYER_ID, handleMouseMove)
       instance.on('mouseleave', FILL_LAYER_ID, handleMouseLeave)
     }
@@ -574,6 +769,7 @@ export function MapView({
     }
 
     instance.on('click', handleMapClick)
+    instance.on('moveend', emitViewportBbox)
     instance.on('load', handleLoad)
     instance.on('error', handleError)
     instance.on('idle', handleIdle)
@@ -584,6 +780,7 @@ export function MapView({
       selectedIdRef.current = null
       selectedAreaIdRef.current = null
       instance.off('click', handleMapClick)
+      instance.off('moveend', emitViewportBbox)
       instance.off('mousemove', FILL_LAYER_ID, handleMouseMove)
       instance.off('mouseleave', FILL_LAYER_ID, handleMouseLeave)
       instance.off('load', handleLoad)
@@ -661,6 +858,93 @@ export function MapView({
       source.setData(buildDrawGeoJson(drawVertices, draftGeometry) as unknown as GeoJsonInput)
     }
   }, [drawVertices, draftGeometry])
+
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || !styleReady.current) return
+    const beforeLayerId = instance.getLayer(AREAS_FILL_LAYER_ID) ? AREAS_FILL_LAYER_ID : undefined
+
+    for (const layer of socioLayersCatalog) {
+      const srcId = socioSourceId(layer.id)
+      const fillId = socioFillLayerId(layer.id)
+      const outlineId = socioOutlineLayerId(layer.id)
+      const state = socioLayerStates[layer.id]
+      const data = state?.collection ?? EMPTY_SOCIO_COLLECTION
+      const visibility = state?.visible ? 'visible' : 'none'
+      const selectedKey =
+        selectedLayerFeature?.properties.layerId === layer.id
+          ? selectedLayerFeature.properties.featureKey
+          : ''
+
+      if (!instance.getSource(srcId)) {
+        instance.addSource(srcId, {
+          type: 'geojson',
+          data: data as unknown as GeoJsonInput,
+        })
+      } else {
+        const source = instance.getSource(srcId) as GeoJSONSource
+        source.setData(data as unknown as GeoJsonInput)
+      }
+
+      if (!instance.getLayer(fillId)) {
+        instance.addLayer(
+          {
+            id: fillId,
+            type: 'fill',
+            source: srcId,
+            layout: { visibility },
+            paint: {
+              'fill-color': layer.style.fillColor,
+              'fill-opacity': [
+                'case',
+                ['==', ['get', 'featureKey'], selectedKey],
+                Math.min(0.62, layer.style.fillOpacity + 0.25),
+                layer.style.fillOpacity,
+              ],
+            },
+          },
+          beforeLayerId,
+        )
+      } else {
+        instance.setLayoutProperty(fillId, 'visibility', visibility)
+        instance.setPaintProperty(fillId, 'fill-opacity', [
+          'case',
+          ['==', ['get', 'featureKey'], selectedKey],
+          Math.min(0.62, layer.style.fillOpacity + 0.25),
+          layer.style.fillOpacity,
+        ])
+      }
+
+      if (!instance.getLayer(outlineId)) {
+        instance.addLayer(
+          {
+            id: outlineId,
+            type: 'line',
+            source: srcId,
+            layout: { visibility },
+            paint: {
+              'line-color': layer.style.lineColor,
+              'line-width': [
+                'case',
+                ['==', ['get', 'featureKey'], selectedKey],
+                layer.style.lineWidth + 1.8,
+                layer.style.lineWidth,
+              ],
+            },
+          },
+          beforeLayerId,
+        )
+      } else {
+        instance.setLayoutProperty(outlineId, 'visibility', visibility)
+        instance.setPaintProperty(outlineId, 'line-width', [
+          'case',
+          ['==', ['get', 'featureKey'], selectedKey],
+          layer.style.lineWidth + 1.8,
+          layer.style.lineWidth,
+        ])
+      }
+    }
+  }, [socioLayersCatalog, socioLayerStates, selectedLayerFeature])
 
   useEffect(() => {
     const instance = map.current
@@ -765,7 +1049,7 @@ export function MapView({
           <div ref={container} className="map-view h-full w-full" />
         </div>
 
-        {hovered && (
+        {hovered && !layersInteractive && (
           <div
             role="status"
             aria-live="polite"
@@ -784,6 +1068,58 @@ export function MapView({
               IBGE {hovered.ibgeCode}
               {hovered.areaKm2 !== null ? ` • ${areaFormat.format(hovered.areaKm2)} km²` : ''}
             </p>
+          </div>
+        )}
+
+        {socioLayersCatalog.some((layer) => socioLayerStates[layer.id]?.visible) && (
+          <div
+            aria-label="Legenda de camadas ativas"
+            className="pointer-events-none absolute bottom-10 left-3 z-10 hidden max-w-60 rounded-lg border border-border bg-background/95 px-2.5 py-2 text-xs shadow-md backdrop-blur-xs sm:block"
+          >
+            <p className="mb-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Camadas ativas
+            </p>
+            <ul className="space-y-1">
+              {socioLayersCatalog
+                .filter((layer) => socioLayerStates[layer.id]?.visible)
+                .map((layer) => {
+                  const state = socioLayerStates[layer.id]
+                  const statusLabel = state?.loading
+                    ? 'carregando...'
+                    : state?.unavailable
+                      ? 'indisponível'
+                      : state?.collection?.metadata.sourceStatus === 'outside_coverage'
+                        ? 'fora da cobertura'
+                        : state?.collection?.metadata.sourceStatus === 'bbox_too_large'
+                          ? 'aproxime o mapa'
+                          : state?.collection
+                            ? String(state.collection.metadata.count)
+                            : '—'
+                  return (
+                    <li key={layer.id} className="flex items-center justify-between gap-3 text-[11px]">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className="inline-block size-2.5 shrink-0 rounded-xs border"
+                          style={{
+                            backgroundColor: layer.style.fillColor,
+                            borderColor: layer.style.lineColor,
+                            opacity: Math.min(1, layer.style.fillOpacity + 0.5),
+                          }}
+                        />
+                        <span className="truncate text-foreground">{layer.shortName}</span>
+                      </span>
+                      <span
+                        className={`shrink-0 tabular-nums ${
+                          state?.unavailable ? 'font-medium text-red-700' : 'text-muted-foreground'
+                        }`}
+                      >
+                        {statusLabel}
+                      </span>
+                    </li>
+                  )
+                })}
+            </ul>
           </div>
         )}
 
@@ -812,6 +1148,8 @@ export function MapView({
               </>
             ) : isDrawing ? (
               'Clique no mapa ou use "Marcar centro" para adicionar vértices.'
+            ) : layersInteractive ? (
+              'Clique em uma feição socioambiental ou ative camadas no painel.'
             ) : areasInteractive ? (
               'Clique em uma área salva no mapa ou gerencie no painel.'
             ) : (

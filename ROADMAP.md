@@ -19,7 +19,7 @@ O **AgroRisk AI** é um projeto autoral de portfólio e aprendizado voltado à i
 | `v0.1.0` | Fundação tecnológica | `[x]` Concluída | Tag `v0.1.0` (`44b1f75`) |
 | `v0.2.0` | Inteligência geoespacial | `[x]` Concluída | Tag `v0.2.0` (merge `dev` → `main`) |
 | `v0.3.0` | Imóveis rurais e áreas de interesse | `[x]` Concluída | Tag `v0.3.0` (merge `dev` → `main`) |
-| `v0.4.0` | Camadas socioambientais | `[ ]` Pendente | Não iniciada |
+| `v0.4.0` | Camadas socioambientais | `[x]` Concluída | Tag `v0.4.0` (merge `dev` → `main`) |
 | `v0.5.0` | Motor de análise de riscos | `[ ]` Pendente | Não iniciada |
 | `v0.6.0` | Engenharia de dados | `[ ]` Pendente | Não iniciada |
 | `v0.7.0` | Relatórios e histórico | `[ ]` Pendente | Não iniciada |
@@ -60,14 +60,17 @@ O **AgroRisk AI** é um projeto autoral de portfólio e aprendizado voltado à i
 - [x] **Entrega 4:** Governança controlada de `car_official` (código canônico + fonte oficial obrigatória, sem importação nacional massiva), revisão independente do Codex (`01a2a469-9c93-7990-85e1-097c41e73f7c`) com achados relevantes corrigidos, verificação topológica no PostGIS real (`full`, `partial`, `outside_coverage`, fallback `tiny_sub_micro`) e validação visual/funcional/responsiva (`1280x800` e `390x844`) no navegador (`0` erros, `0` avisos, `0` issues no DevTools) — commit `222b579`.
 - [x] Aprovação humana para commit, push, merge em `main` e criação da tag `v0.3.0`.
 
-## v0.4.0 — Camadas socioambientais `[ ]`
+## v0.4.0 — Camadas socioambientais `[x]`
 
-**Critérios de conclusão:**
+**Conclusão comprovada:** tag `v0.4.0` em `main`, incluindo governança WFS oficial, backend híbrido `/layers` + PostGIS, visualização temática/legendas no MapLibre, revisão independente do Codex (`01a2ae7e-3f7c-79c2-b693-89719c35dd97`), 266 testes unitários, 55 e2e, verificação PostGIS real e validação visual desktop/mobile — commit `d844001`.
 
-- [ ] Modelagem e ingestão de camadas socioambientais oficiais (ex.: áreas protegidas, terras indígenas, embargos/alertas conforme fonte selecionada).
-- [ ] Endpoints espaciais de consulta e sobreposição em `EPSG:4326` com filtros por bounding box/área de interesse.
-- [ ] Controle de visibilidade, estilo temático e legendas das camadas no MapLibre.
-- [ ] Testes automatizados e validação de integridade geométrica das camadas carregadas.
+**Critérios de conclusão e entregas incrementais:**
+
+- [x] **Entrega 1:** Sondagem ao vivo (somente leitura) dos geosserviços públicos oficiais via OGC WFS 2.0.0, seleção de 3 camadas (`icmbio_ucs_federais`, `icmbio_embargos`, `inpe_deter_amz`) seguindo a arquitetura híbrida sob demanda (sem importação massiva nem nova migração), registro de fontes postergadas (FUNAI TLS, IBAMA DNS, MMA CNUC) e governança documentada em [docs/socioenvironmental-sources.md](docs/socioenvironmental-sources.md).
+- [x] **Entrega 2:** Backend híbrido `apps/api/src/layers/` (`GET /layers` e `GET /layers/:layerId/features` com normalização/interseção PostGIS em `EPSG:4326`, cache TTL 5 min por `bbox` exato, snapshot consistente de AOI, fallback lazy `1e-9`, `maxQuerySpanDeg: 8` em UCs, privacidade LGPD e distinção `available`/`outside_coverage`/`bbox_too_large`/`unavailable`) implementado via Codex (`01a2ae75-4383-7e51-bce4-ea43ff3e38c5`) e validado com `build`, `lint`, `tsc --noEmit`, 266 testes unitários e 55 e2e.
+- [x] **Entrega 3:** Controle de visibilidade, estilo temático, legenda flutuante (oculta no mobile), atribuição oficial, consulta por área visível ou AOI (seletor não filtrado), paginação acessível por teclado, diferenciação explícita entre zero confirmado / resultado não conclusivo / fora de cobertura / recorte amplo / indisponibilidade da fonte vs erro de banco no MapLibre (`apps/web`).
+- [x] **Entrega 4:** Revisão independente do Codex (`01a2ae7e-3f7c-79c2-b693-89719c35dd97`, 8 achados corrigidos), verificação determinística no PostGIS real (`38 ms`, fallback `1e-9`, colapso `1e-12`, snapshot AOI `332.911,3524 ha` / `100%`), consultas WFS oficiais ao vivo (`icmbio_ucs_federais`, `icmbio_embargos` sem vazamento PII, `inpe_deter_amz` incluindo `outside_coverage`, `bbox_too_large` e tratamento de timeout `503`) e validação visual desktop (`1280x800`) e mobile (`390x844`) no navegador (`0` warnings, `0` issues no DevTools, zero regressões em `Municípios` e `Áreas`).
+- [x] Aprovação humana para commit, push, merge em `main` e tag `v0.4.0`.
 
 ## v0.5.0 — Motor de análise de riscos `[ ]`
 

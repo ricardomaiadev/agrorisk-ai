@@ -1,6 +1,7 @@
 import { Layers3 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AreasPanel, type DraftState } from '@/components/areas-panel'
+import { LayersPanel } from '@/components/layers-panel'
 import { MapView } from '@/components/map-view'
 import { MunicipalityPanel } from '@/components/municipality-panel'
 import {
@@ -10,6 +11,11 @@ import {
   previewAreaGeometry,
   updateArea,
 } from '@/lib/areas-api'
+import {
+  LayersApiError,
+  fetchLayerFeatures,
+  fetchLayersCatalog,
+} from '@/lib/layers-api'
 import { fetchMunicipalities, fetchMunicipalityByPoint } from '@/lib/municipalities-api'
 import type {
   AreaFeature,
@@ -20,6 +26,13 @@ import type {
   UpdateAreaPayload,
 } from '@/types/area'
 import type {
+  LayerCatalogItem,
+  LayerFeature,
+  LayerId,
+  LayerQueryMode,
+  LayerRuntimeState,
+} from '@/types/layer'
+import type {
   BBox,
   MunicipalitiesFeatureCollection,
   MunicipalityFeature,
@@ -28,7 +41,17 @@ import type {
 const BRAZIL_CENTER: [number, number] = [-53.2, -14.2]
 const BRAZIL_ZOOM = 4
 
-type SidebarTab = 'municipalities' | 'areas'
+type SidebarTab = 'municipalities' | 'areas' | 'layers'
+
+function createInitialLayerState(): LayerRuntimeState {
+  return {
+    visible: false,
+    loading: false,
+    collection: null,
+    errorMessage: null,
+    unavailable: false,
+  }
+}
 
 function App() {
   const [activeTab, setActiveTab] = useState<SidebarTab>('municipalities')
@@ -52,6 +75,7 @@ function App() {
 
   // Areas of interest & rural properties (v0.3.0) state
   const [areasCollection, setAreasCollection] = useState<AreasFeatureCollection | null>(null)
+  const [allSavedAreas, setAllSavedAreas] = useState<AreaFeature[]>([])
   const [areasOriginFilter, setAreasOriginFilter] = useState<AreaOrigin | 'all'>('all')
   const [areasSearch, setAreasSearch] = useState('')
   const [debouncedAreasSearch, setDebouncedAreasSearch] = useState('')
@@ -66,8 +90,20 @@ function App() {
   const [isSavingArea, setIsSavingArea] = useState(false)
   const [saveAreaError, setSaveAreaError] = useState<string | null>(null)
 
+  // Socioenvironmental layers (v0.4.0) state
+  const [layersCatalog, setLayersCatalog] = useState<LayerCatalogItem[]>([])
+  const [layersCatalogLoading, setLayersCatalogLoading] = useState(true)
+  const [layersCatalogError, setLayersCatalogError] = useState<string | null>(null)
+  const [layersCatalogRetry, setLayersCatalogRetry] = useState(0)
+  const [layerStates, setLayerStates] = useState<Record<string, LayerRuntimeState>>({})
+  const [layerQueryMode, setLayerQueryMode] = useState<LayerQueryMode>('viewport')
+  const [layerAreaId, setLayerAreaId] = useState('')
+  const [viewportBbox, setViewportBbox] = useState<BBox | null>(null)
+  const [selectedLayerFeature, setSelectedLayerFeature] = useState<LayerFeature | null>(null)
+
   const pointLookupAbortRef = useRef<AbortController | null>(null)
   const previewAbortRef = useRef<AbortController | null>(null)
+  const layerAbortRefs = useRef<Record<string, AbortController>>({})
   const activeDraftIdRef = useRef<string | null>(null)
   const draftCounterRef = useRef(0)
   const hasFittedInitialBoundsRef = useRef(false)
@@ -213,9 +249,81 @@ function App() {
   }, [areasOriginFilter, debouncedAreasSearch, areasReloadTick])
 
   useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+
+    async function loadAllAreas() {
+      try {
+        const data = await fetchAreas({}, controller.signal)
+        if (!active) return
+        setAllSavedAreas(data.features)
+        setLayerAreaId((current) => {
+          if (current && !data.features.some((item) => item.properties.id === current)) {
+            return ''
+          }
+          return current
+        })
+      } catch {
+        // Keep previous unfiltered AOI options on transient failure
+      }
+    }
+
+    void loadAllAreas()
+
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [areasReloadTick])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+
+    async function loadCatalog() {
+      setLayersCatalogLoading(true)
+      setLayersCatalogError(null)
+      try {
+        const layers = await fetchLayersCatalog(controller.signal)
+        if (!active) return
+        setLayersCatalog(layers)
+        setLayerStates((current) => {
+          const next = { ...current }
+          for (const layer of layers) {
+            if (!next[layer.id]) {
+              next[layer.id] = createInitialLayerState()
+            }
+          }
+          return next
+        })
+      } catch (error) {
+        if (!active || controller.signal.aborted) return
+        setLayersCatalogError(
+          error instanceof Error
+            ? error.message
+            : 'Não foi possível carregar o catálogo de camadas oficiais.',
+        )
+      } finally {
+        if (active) setLayersCatalogLoading(false)
+      }
+    }
+
+    void loadCatalog()
+
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [layersCatalogRetry])
+
+  useEffect(() => {
+    const layerControllers = layerAbortRefs.current
     return () => {
       pointLookupAbortRef.current?.abort()
       previewAbortRef.current?.abort()
+      for (const controller of Object.values(layerControllers)) {
+        controller.abort()
+      }
     }
   }, [])
 
@@ -495,6 +603,28 @@ function App() {
     void deleteArea(id)
       .then(() => {
         setSelectedArea((current) => (current?.properties.id === id ? null : current))
+        setLayerAreaId((current) => {
+          if (current !== id) return current
+          for (const controller of Object.values(layerAbortRefs.current)) {
+            controller.abort()
+          }
+          layerAbortRefs.current = {}
+          setLayerStates((states) => {
+            const next = { ...states }
+            for (const key of Object.keys(next)) {
+              next[key] = {
+                ...(next[key] ?? createInitialLayerState()),
+                loading: false,
+                collection: null,
+                errorMessage: null,
+                unavailable: false,
+              }
+            }
+            return next
+          })
+          setSelectedLayerFeature(null)
+          return ''
+        })
         setAreasReloadTick((t) => t + 1)
       })
       .catch((error) => {
@@ -514,8 +644,235 @@ function App() {
     [areasCollection, discardDraft, triggerFocusBounds],
   )
 
+  const clearAllLayerResults = useCallback((abortPending = true) => {
+    if (abortPending) {
+      for (const controller of Object.values(layerAbortRefs.current)) {
+        controller.abort()
+      }
+      layerAbortRefs.current = {}
+    }
+    setSelectedLayerFeature(null)
+    setLayerStates((current) => {
+      const next = { ...current }
+      for (const key of Object.keys(next)) {
+        next[key] = {
+          ...(next[key] ?? createInitialLayerState()),
+          loading: false,
+          collection: null,
+          errorMessage: null,
+          unavailable: false,
+        }
+      }
+      return next
+    })
+  }, [])
+
+  const queryLayer = useCallback(
+    (layerId: LayerId, overrideMode?: LayerQueryMode, overrideAreaId?: string) => {
+      const effectiveMode = overrideMode ?? layerQueryMode
+      const effectiveAreaId = overrideAreaId ?? layerAreaId
+
+      layerAbortRefs.current[layerId]?.abort()
+
+      if (effectiveMode === 'area' && !effectiveAreaId) {
+        delete layerAbortRefs.current[layerId]
+        setSelectedLayerFeature((current) =>
+          current?.properties.layerId === layerId ? null : current,
+        )
+        setLayerStates((current) => ({
+          ...current,
+          [layerId]: {
+            visible: true,
+            loading: false,
+            collection: null,
+            errorMessage: 'Selecione uma área de interesse salva para consultar interseções.',
+            unavailable: false,
+          },
+        }))
+        return
+      }
+
+      const controller = new AbortController()
+      layerAbortRefs.current[layerId] = controller
+
+      const params =
+        effectiveMode === 'area'
+          ? { areaId: effectiveAreaId }
+          : (viewportBbox ?? coverageBbox)
+            ? { bbox: (viewportBbox ?? coverageBbox)! }
+            : null
+
+      if (!params) {
+        setLayerStates((current) => ({
+          ...current,
+          [layerId]: {
+            visible: true,
+            loading: false,
+            collection: null,
+            errorMessage: 'Aguardando enquadramento do mapa para consultar o recorte.',
+            unavailable: false,
+          },
+        }))
+        return
+      }
+
+      setSelectedLayerFeature((current) =>
+        current?.properties.layerId === layerId ? null : current,
+      )
+      setLayerStates((current) => ({
+        ...current,
+        [layerId]: {
+          ...(current[layerId] ?? createInitialLayerState()),
+          visible: true,
+          loading: true,
+          collection: null,
+          errorMessage: null,
+          unavailable: false,
+        },
+      }))
+
+      void fetchLayerFeatures(layerId, params, controller.signal)
+        .then((data) => {
+          if (controller.signal.aborted) return
+          setLayerStates((current) => ({
+            ...current,
+            [layerId]: {
+              visible: true,
+              loading: false,
+              collection: data,
+              errorMessage: null,
+              unavailable: false,
+            },
+          }))
+          setSelectedLayerFeature((current) => {
+            if (!current || current.properties.layerId !== layerId) return current
+            return data.features.find((item) => item.id === current.id) ?? null
+          })
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return
+          const isUnavailable =
+            error instanceof LayersApiError && error.sourceStatus === 'unavailable'
+          setLayerStates((current) => ({
+            ...current,
+            [layerId]: {
+              visible: true,
+              loading: false,
+              collection: null,
+              errorMessage:
+                error instanceof Error
+                  ? error.message
+                  : 'Não foi possível concluir a consulta. Tente novamente.',
+              unavailable: isUnavailable,
+            },
+          }))
+          setSelectedLayerFeature((current) =>
+            current?.properties.layerId === layerId ? null : current,
+          )
+        })
+        .finally(() => {
+          if (layerAbortRefs.current[layerId] === controller) {
+            delete layerAbortRefs.current[layerId]
+          }
+        })
+    },
+    [layerQueryMode, layerAreaId, viewportBbox, coverageBbox],
+  )
+
+  const handleToggleSocioLayer = useCallback(
+    (layerId: LayerId) => {
+      const currentState = layerStates[layerId]
+      if (currentState?.visible) {
+        layerAbortRefs.current[layerId]?.abort()
+        delete layerAbortRefs.current[layerId]
+        setLayerStates((current) => ({
+          ...current,
+          [layerId]: {
+            ...(current[layerId] ?? createInitialLayerState()),
+            visible: false,
+            loading: false,
+          },
+        }))
+        setSelectedLayerFeature((current) =>
+          current?.properties.layerId === layerId ? null : current,
+        )
+        return
+      }
+      queryLayer(layerId)
+    },
+    [layerStates, queryLayer],
+  )
+
+  const handleRefreshVisibleLayers = useCallback(() => {
+    for (const layer of layersCatalog) {
+      if (layerStates[layer.id]?.visible) {
+        queryLayer(layer.id)
+      }
+    }
+  }, [layersCatalog, layerStates, queryLayer])
+
+  const handleLayerQueryModeChange = useCallback(
+    (nextMode: LayerQueryMode) => {
+      clearAllLayerResults(true)
+      setLayerQueryMode(nextMode)
+      const selectedValid =
+        selectedArea && allSavedAreas.some((item) => item.properties.id === selectedArea.properties.id)
+          ? selectedArea.properties.id
+          : ''
+      const fallbackAreaId =
+        nextMode === 'area' ? layerAreaId || selectedValid : layerAreaId
+      if (nextMode === 'area' && !layerAreaId && fallbackAreaId) {
+        setLayerAreaId(fallbackAreaId)
+      }
+      if (nextMode === 'viewport' || fallbackAreaId) {
+        for (const layer of layersCatalog) {
+          if (layerStates[layer.id]?.visible) {
+            queryLayer(layer.id, nextMode, fallbackAreaId)
+          }
+        }
+      }
+    },
+    [clearAllLayerResults, layerAreaId, selectedArea, allSavedAreas, layersCatalog, layerStates, queryLayer],
+  )
+
+  const handleLayerAreaIdChange = useCallback(
+    (nextAreaId: string) => {
+      clearAllLayerResults(true)
+      setLayerAreaId(nextAreaId)
+      if (!nextAreaId) return
+      const matched = allSavedAreas.find((item) => item.properties.id === nextAreaId)
+      if (matched) {
+        triggerFocusBounds(matched.bbox)
+      }
+      for (const layer of layersCatalog) {
+        if (layerStates[layer.id]?.visible) {
+          queryLayer(layer.id, 'area', nextAreaId)
+        }
+      }
+    },
+    [clearAllLayerResults, allSavedAreas, layersCatalog, layerStates, queryLayer, triggerFocusBounds],
+  )
+
+  const handleSelectLayerFeature = useCallback(
+    (layerId: LayerId, featureId: string) => {
+      const matched = layerStates[layerId]?.collection?.features.find(
+        (item) => item.id === featureId,
+      )
+      if (!matched) return
+      setActiveTab('layers')
+      setSelectedLayerFeature(matched)
+    },
+    [layerStates],
+  )
+
+  const handleViewportBboxChange = useCallback((bbox: BBox) => {
+    setViewportBbox(bbox)
+  }, [])
+
   const features = collection?.features ?? []
   const areas = areasCollection?.features ?? []
+  const activeSocioLayersCount = layersCatalog.filter((layer) => layerStates[layer.id]?.visible).length
+  const anySocioLayerLoading = layersCatalog.some((layer) => layerStates[layer.id]?.loading)
   const coverageLabel = loadedStates.length > 0 ? loadedStates.join(', ') : null
 
   return (
@@ -542,30 +899,42 @@ function App() {
           aria-label="Painel lateral de exploração territorial"
           className="flex max-h-[44dvh] min-h-0 w-full shrink-0 flex-col border-b border-border bg-background md:h-full md:max-h-none md:w-88 md:border-r md:border-b-0 lg:w-96"
         >
-          <div className="grid shrink-0 grid-cols-2 border-b border-border bg-muted/40 p-1 text-xs font-medium">
+          <div className="grid shrink-0 grid-cols-3 border-b border-border bg-muted/40 p-1 text-xs font-medium">
             <button
               type="button"
               onClick={() => switchTab('municipalities')}
               aria-pressed={activeTab === 'municipalities'}
-              className={`rounded-md px-2 py-1.5 transition-colors ${
+              className={`rounded-md px-1.5 py-1.5 transition-colors ${
                 activeTab === 'municipalities'
                   ? 'bg-background text-primary shadow-xs'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              Malha Municipal
+              Municípios
             </button>
             <button
               type="button"
               onClick={() => switchTab('areas')}
               aria-pressed={activeTab === 'areas'}
-              className={`rounded-md px-2 py-1.5 transition-colors ${
+              className={`rounded-md px-1.5 py-1.5 transition-colors ${
                 activeTab === 'areas'
                   ? 'bg-background text-primary shadow-xs'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              Áreas e Imóveis{areas.length > 0 ? ` (${areas.length})` : ''}
+              Áreas{areas.length > 0 ? ` (${areas.length})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => switchTab('layers')}
+              aria-pressed={activeTab === 'layers'}
+              className={`rounded-md px-1.5 py-1.5 transition-colors ${
+                activeTab === 'layers'
+                  ? 'bg-background text-primary shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Camadas{activeSocioLayersCount > 0 ? ` (${activeSocioLayersCount})` : ''}
             </button>
           </div>
 
@@ -670,6 +1039,28 @@ function App() {
               onDeleteArea={handleDeleteArea}
             />
           </div>
+
+          <div className={activeTab === 'layers' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+            <LayersPanel
+              catalog={layersCatalog}
+              catalogLoading={layersCatalogLoading}
+              catalogError={layersCatalogError}
+              onRetryCatalog={() => setLayersCatalogRetry((n) => n + 1)}
+              layerStates={layerStates}
+              onToggleLayer={handleToggleSocioLayer}
+              onRetryLayer={(layerId) => queryLayer(layerId)}
+              onRefreshVisibleLayers={handleRefreshVisibleLayers}
+              queryMode={layerQueryMode}
+              onQueryModeChange={handleLayerQueryModeChange}
+              selectedQueryAreaId={layerAreaId}
+              onSelectedQueryAreaIdChange={handleLayerAreaIdChange}
+              savedAreas={allSavedAreas}
+              currentViewportBbox={viewportBbox}
+              selectedFeature={selectedLayerFeature}
+              onSelectFeature={(feature) => setSelectedLayerFeature(feature)}
+              onClearSelectedFeature={() => setSelectedLayerFeature(null)}
+            />
+          </div>
         </aside>
 
         <MapView
@@ -682,7 +1073,7 @@ function App() {
           selectedMunicipality={selectedMunicipality}
           layerVisible={layerVisible}
           focusRequest={focusRequest}
-          isLoadingData={isLoading || areasLoading}
+          isLoadingData={isLoading || areasLoading || anySocioLayerLoading}
           isPointLookupPending={isPointLookupPending}
           pointLookupNote={pointLookupNote}
           onMapClickPoint={handleMapClickPoint}
@@ -697,6 +1088,12 @@ function App() {
           draftGeometry={draft && draft.geometryChanged ? draft.geometry : null}
           addCenterVertexNonce={addCenterVertexNonce}
           onAddDrawVertex={(coord) => setDrawVertices((current) => [...current, coord])}
+          socioLayersCatalog={layersCatalog}
+          socioLayerStates={layerStates}
+          selectedLayerFeature={selectedLayerFeature}
+          layersInteractive={activeTab === 'layers'}
+          onSelectLayerFeature={handleSelectLayerFeature}
+          onViewportBboxChange={handleViewportBboxChange}
         />
       </main>
     </div>
