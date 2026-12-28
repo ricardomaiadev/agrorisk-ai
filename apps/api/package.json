@@ -22,7 +22,9 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "migration:up": "node scripts/migrate.mjs up",
     "migration:down": "node scripts/migrate.mjs down",
-    "import:municipalities": "node scripts/import-municipalities.mjs"
+    "import:municipalities": "node scripts/import-municipalities.mjs",
+    "validate:data": "node scripts/validate-data.mjs",
+    "verify:sources": "node scripts/verify-sources.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
