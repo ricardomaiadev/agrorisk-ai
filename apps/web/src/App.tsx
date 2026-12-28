@@ -1,6 +1,7 @@
-import { Layers3 } from 'lucide-react'
+import { Database, Layers3 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AreasPanel, type DraftState } from '@/components/areas-panel'
+import { DatasetsDialog } from '@/components/datasets-dialog'
 import { LayersPanel } from '@/components/layers-panel'
 import { MapView } from '@/components/map-view'
 import { MunicipalityPanel } from '@/components/municipality-panel'
@@ -12,6 +13,11 @@ import {
   previewAreaGeometry,
   updateArea,
 } from '@/lib/areas-api'
+import {
+  fetchDatasetEditions,
+  fetchDatasetQuality,
+  fetchDatasetRuns,
+} from '@/lib/datasets-api'
 import {
   LayersApiError,
   fetchLayerFeatures,
@@ -27,6 +33,11 @@ import type {
   CreateAreaPayload,
   UpdateAreaPayload,
 } from '@/types/area'
+import type {
+  DataQualityResponse,
+  DatasetEditionItem,
+  DatasetRunItem,
+} from '@/types/dataset'
 import type {
   LayerCatalogItem,
   LayerFeature,
@@ -118,10 +129,19 @@ function App() {
   const [riskError, setRiskError] = useState<string | null>(null)
   const [selectedRiskEvidenceId, setSelectedRiskEvidenceId] = useState<string | null>(null)
 
+  // Data engineering & lineage (v0.6.0) dialog state
+  const [datasetsDialogOpen, setDatasetsDialogOpen] = useState(false)
+  const [datasetsLoading, setDatasetsLoading] = useState(false)
+  const [datasetsError, setDatasetsError] = useState<string | null>(null)
+  const [datasetEditions, setDatasetEditions] = useState<DatasetEditionItem[]>([])
+  const [datasetRuns, setDatasetRuns] = useState<DatasetRunItem[]>([])
+  const [datasetQuality, setDatasetQuality] = useState<DataQualityResponse | null>(null)
+
   const pointLookupAbortRef = useRef<AbortController | null>(null)
   const previewAbortRef = useRef<AbortController | null>(null)
   const layerAbortRefs = useRef<Record<string, AbortController>>({})
   const riskAbortRef = useRef<AbortController | null>(null)
+  const datasetsAbortRef = useRef<AbortController | null>(null)
   const activeDraftIdRef = useRef<string | null>(null)
   const draftCounterRef = useRef(0)
   const hasFittedInitialBoundsRef = useRef(false)
@@ -352,6 +372,7 @@ function App() {
       pointLookupAbortRef.current?.abort()
       previewAbortRef.current?.abort()
       riskAbortRef.current?.abort()
+      datasetsAbortRef.current?.abort()
       for (const controller of Object.values(layerControllers)) {
         controller.abort()
       }
@@ -1010,6 +1031,54 @@ function App() {
     [riskResult, triggerFocusBounds],
   )
 
+  const loadDatasetsOverview = useCallback(() => {
+    datasetsAbortRef.current?.abort()
+    const controller = new AbortController()
+    datasetsAbortRef.current = controller
+
+    setDatasetsLoading(true)
+    setDatasetsError(null)
+
+    void Promise.all([
+      fetchDatasetEditions(controller.signal),
+      fetchDatasetRuns(20, controller.signal),
+      fetchDatasetQuality(controller.signal),
+    ])
+      .then(([editionsRes, runsRes, qualityRes]) => {
+        if (controller.signal.aborted) return
+        setDatasetEditions(editionsRes.editions)
+        setDatasetRuns(runsRes.runs)
+        setDatasetQuality(qualityRes)
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return
+        controller.abort()
+        setDatasetsError(
+          error instanceof Error
+            ? error.message
+            : 'Falha ao consultar linhagem e qualidade dos dados.',
+        )
+      })
+      .finally(() => {
+        if (datasetsAbortRef.current === controller) {
+          datasetsAbortRef.current = null
+          setDatasetsLoading(false)
+        }
+      })
+  }, [])
+
+  const handleOpenDatasetsDialog = useCallback(() => {
+    setDatasetsDialogOpen(true)
+    loadDatasetsOverview()
+  }, [loadDatasetsOverview])
+
+  const handleCloseDatasetsDialog = useCallback(() => {
+    datasetsAbortRef.current?.abort()
+    datasetsAbortRef.current = null
+    setDatasetsLoading(false)
+    setDatasetsDialogOpen(false)
+  }, [])
+
   const features = collection?.features ?? []
   const areas = areasCollection?.features ?? []
   const activeSocioLayersCount = layersCatalog.filter((layer) => layerStates[layer.id]?.visible).length
@@ -1030,9 +1099,20 @@ function App() {
             {coverageLabel ? `Malha Municipal • ${coverageLabel}` : 'Malha Municipal'}
           </span>
         </div>
-        <span className="hidden rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-[#d0e3d7] sm:inline-flex">
-          GeoJSON • EPSG:4326
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={handleOpenDatasetsDialog}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/25 bg-white/10 px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:outline-none"
+            aria-label="Abrir dados, linhagem e qualidade"
+          >
+            <Database className="size-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Linhagem</span>
+          </button>
+          <span className="hidden rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-[#d0e3d7] md:inline-flex">
+            GeoJSON • EPSG:4326
+          </span>
+        </div>
       </header>
 
       <main className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -1276,6 +1356,17 @@ function App() {
           onSelectRiskEvidence={handleSelectRiskEvidenceById}
         />
       </main>
+
+      <DatasetsDialog
+        open={datasetsDialogOpen}
+        loading={datasetsLoading}
+        errorMessage={datasetsError}
+        editions={datasetEditions}
+        runs={datasetRuns}
+        quality={datasetQuality}
+        onClose={handleCloseDatasetsDialog}
+        onRefresh={loadDatasetsOverview}
+      />
     </div>
   )
 }
