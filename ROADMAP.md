@@ -21,7 +21,7 @@ O **AgroRisk AI** é um projeto autoral de portfólio e aprendizado voltado à i
 | `v0.3.0` | Imóveis rurais e áreas de interesse | `[x]` Concluída | Tag `v0.3.0` (merge `dev` → `main`) |
 | `v0.4.0` | Camadas socioambientais | `[x]` Concluída | Tag `v0.4.0` (merge `dev` → `main`) |
 | `v0.5.0` | Motor de análise de riscos | `[x]` Concluída | Tag `v0.5.0` (merge `dev` → `main`) |
-| `v0.6.0` | Engenharia de dados | `[ ]` Pendente | Não iniciada |
+| `v0.6.0` | Engenharia de dados | `[x]` Concluída | Tag `v0.6.0` (merge `dev` → `main`) |
 | `v0.7.0` | Relatórios e histórico | `[ ]` Pendente | Não iniciada |
 | `v0.8.0` | Inteligência artificial | `[ ]` Pendente | Não iniciada |
 | `v0.9.0` | Qualidade, desempenho e segurança | `[ ]` Pendente | Não iniciada |
@@ -84,14 +84,17 @@ O **AgroRisk AI** é um projeto autoral de portfólio e aprendizado voltado à i
 - [x] **Entrega 4:** Revisão independente do Codex (`01a2bd95-caa0-7a63-a3fb-7e0046bd62ee`, 7 achados corrigidos), verificação no PostGIS real (`492,36 ha` líquidos vs `1.181,67 ha` soma bruta; `Teste 01`: **`98/100`** crítico/parcial com **`39.583,23 ha` / `11,89%`** removendo `201,91 ha` de dupla contagem; `2` camadas: **`78/100`** crítico/completo; SP ad-hoc `inconclusive`; *bowtie* `400`) e validação visual desktop (`1280×800`) e mobile (`390×844`) no navegador (**`0` erros, `0` warnings, `0` issues e `0` respostas HTTP não-2xx**).
 - [x] Aprovação humana para commit, push, merge em `main` e tag `v0.5.0`.
 
-## v0.6.0 — Engenharia de dados `[ ]`
+## v0.6.0 — Engenharia de dados `[x]`
 
-**Critérios de conclusão:**
+**Conclusão comprovada:** tag `v0.6.0` em `main`, incluindo migração `003` com backfill automático, pipelines `import:municipalities`, `validate:data` e `verify:sources`, API `/datasets` + modal de Dados/Linhagem/Qualidade em `apps/web`, runbook [docs/data-engineering.md](docs/data-engineering.md), revisão independente do Codex (`01a2bde2-546f-71a0-bce3-f0e9d8ee3816`), 382 testes unitários, 82 e2e e validação ao vivo desktop/mobile — commit `e45682c`.
 
-- [ ] Pipelines idempotentes e reproduzíveis de ingestão e atualização das bases geográficas.
-- [ ] Controle de versões/edições das fontes e metadados de linhagem (origem, data de coleta, SRID, contagem validada).
-- [ ] Rotinas automatizadas de validação de qualidade e integridade antes de publicar novas cargas.
-- [ ] Documentação objetiva para execução local e atualização das cargas.
+**Critérios de conclusão e entregas incrementais:**
+
+- [x] **Entrega 1:** Arquitetura de linhagem e controle de edições (`geo.dataset_editions`, `geo.dataset_runs`), desenho dos pipelines idempotentes (`import:municipalities` com `--dry-run`/`--input`/SHA-256, `validate:data`, `verify:sources`), runbook operacional em [docs/data-engineering.md](docs/data-engineering.md) e contrato compartilhado da API (`GET /datasets`, `GET /datasets/runs`, `GET /datasets/quality`).
+- [x] **Entrega 2:** Migração `003_create_dataset_lineage.sql` (aplicada com backfill `RO/2025/52`), `DatasetsModule` (`GET /datasets`, `GET /datasets/runs`, `GET /datasets/quality` com rejeição `400` de query params e `FULL OUTER JOIN` + `pg_index` real) e scripts idempotentes (`import:municipalities` com bloqueio de GeoJSON sem contagem conhecida, `source_url` local e preservação de `published_at`, `validate:data`, `verify:sources` com `GetCapabilities` XML + fechamento de anéis) implementados via Codex (`01a2bdd2-68b4-7340-98b5-1395569844bb`) e validados com `build`, `lint`, `tsc --noEmit`, 382 testes unitários e 82 e2e.
+- [x] **Entrega 3:** Modal acessível de **Dados, Linhagem e Qualidade** em `apps/web` (botão **Linhagem** no cabeçalho, gestão/restauração de foco, `aria-label` mobile, timestamp `checkedAt`, abort de requisições irmãs em falha, status PostGIS, edições publicadas/verificadas e histórico recente de execuções).
+- [x] **Entrega 4:** Migração `003` aplicada no PostgreSQL local, `validate:data` (`healthy 4/4`), `verify:sources` (`passed: true`, `3/3` fontes WFS oficiais `verified` sem vazamento PII), revisão independente do Codex (`01a2bde2-546f-71a0-bce3-f0e9d8ee3816`, achados corrigidos) e validação visual desktop (`1280×800`) e mobile (`390×844`) no navegador (**`0` erros, `0` warnings, `0` issues e `0` respostas HTTP não-2xx**).
+- [x] Aprovação humana para commit, push, merge em `main` e tag `v0.6.0`.
 
 ## v0.7.0 — Relatórios e histórico `[ ]`
 
