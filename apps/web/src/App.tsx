@@ -4,6 +4,7 @@ import { AreasPanel, type DraftState } from '@/components/areas-panel'
 import { LayersPanel } from '@/components/layers-panel'
 import { MapView } from '@/components/map-view'
 import { MunicipalityPanel } from '@/components/municipality-panel'
+import { RiskPanel } from '@/components/risk-panel'
 import {
   createArea,
   deleteArea,
@@ -17,6 +18,7 @@ import {
   fetchLayersCatalog,
 } from '@/lib/layers-api'
 import { fetchMunicipalities, fetchMunicipalityByPoint } from '@/lib/municipalities-api'
+import { analyzeRisk } from '@/lib/risk-api'
 import type {
   AreaFeature,
   AreaGeometryInput,
@@ -37,11 +39,18 @@ import type {
   MunicipalitiesFeatureCollection,
   MunicipalityFeature,
 } from '@/types/municipality'
+import type { RiskAnalysisResponse } from '@/types/risk'
 
 const BRAZIL_CENTER: [number, number] = [-53.2, -14.2]
 const BRAZIL_ZOOM = 4
 
-type SidebarTab = 'municipalities' | 'areas' | 'layers'
+type SidebarTab = 'municipalities' | 'areas' | 'layers' | 'risk'
+
+const DEFAULT_RISK_LAYER_IDS: LayerId[] = [
+  'icmbio_ucs_federais',
+  'icmbio_embargos',
+  'inpe_deter_amz',
+]
 
 function createInitialLayerState(): LayerRuntimeState {
   return {
@@ -101,9 +110,18 @@ function App() {
   const [viewportBbox, setViewportBbox] = useState<BBox | null>(null)
   const [selectedLayerFeature, setSelectedLayerFeature] = useState<LayerFeature | null>(null)
 
+  // Risk analysis engine (v0.5.0) state
+  const [riskAreaId, setRiskAreaId] = useState('')
+  const [riskLayerIds, setRiskLayerIds] = useState<LayerId[]>(DEFAULT_RISK_LAYER_IDS)
+  const [riskResult, setRiskResult] = useState<RiskAnalysisResponse | null>(null)
+  const [riskLoading, setRiskLoading] = useState(false)
+  const [riskError, setRiskError] = useState<string | null>(null)
+  const [selectedRiskEvidenceId, setSelectedRiskEvidenceId] = useState<string | null>(null)
+
   const pointLookupAbortRef = useRef<AbortController | null>(null)
   const previewAbortRef = useRef<AbortController | null>(null)
   const layerAbortRefs = useRef<Record<string, AbortController>>({})
+  const riskAbortRef = useRef<AbortController | null>(null)
   const activeDraftIdRef = useRef<string | null>(null)
   const draftCounterRef = useRef(0)
   const hasFittedInitialBoundsRef = useRef(false)
@@ -263,6 +281,18 @@ function App() {
           }
           return current
         })
+        setRiskAreaId((current) => {
+          if (current && !data.features.some((item) => item.properties.id === current)) {
+            riskAbortRef.current?.abort()
+            riskAbortRef.current = null
+            setRiskResult(null)
+            setRiskError(null)
+            setRiskLoading(false)
+            setSelectedRiskEvidenceId(null)
+            return ''
+          }
+          return current
+        })
       } catch {
         // Keep previous unfiltered AOI options on transient failure
       }
@@ -321,6 +351,7 @@ function App() {
     return () => {
       pointLookupAbortRef.current?.abort()
       previewAbortRef.current?.abort()
+      riskAbortRef.current?.abort()
       for (const controller of Object.values(layerControllers)) {
         controller.abort()
       }
@@ -583,6 +614,14 @@ function App() {
           if (activeDraftIdRef.current !== draftId) return
           discardDraft()
           setSelectedArea(updated)
+          if (riskAreaId === id) {
+            riskAbortRef.current?.abort()
+            riskAbortRef.current = null
+            setRiskLoading(false)
+            setRiskError(null)
+            setRiskResult(null)
+            setSelectedRiskEvidenceId(null)
+          }
           setAreasReloadTick((t) => t + 1)
           triggerFocusBounds(updated.bbox)
         })
@@ -596,7 +635,7 @@ function App() {
           }
         })
     },
-    [discardDraft, triggerFocusBounds],
+    [discardDraft, riskAreaId, triggerFocusBounds],
   )
 
   const handleDeleteArea = useCallback((id: string) => {
@@ -623,6 +662,16 @@ function App() {
             return next
           })
           setSelectedLayerFeature(null)
+          return ''
+        })
+        setRiskAreaId((current) => {
+          if (current !== id) return current
+          riskAbortRef.current?.abort()
+          riskAbortRef.current = null
+          setRiskResult(null)
+          setRiskError(null)
+          setRiskLoading(false)
+          setSelectedRiskEvidenceId(null)
           return ''
         })
         setAreasReloadTick((t) => t + 1)
@@ -869,6 +918,98 @@ function App() {
     setViewportBbox(bbox)
   }, [])
 
+  const runRiskAnalysis = useCallback(
+    (overrideAreaId?: string, overrideLayerIds?: LayerId[]) => {
+      const targetAreaId = overrideAreaId ?? riskAreaId
+      const targetLayers = overrideLayerIds ?? riskLayerIds
+      if (!targetAreaId || targetLayers.length === 0) return
+
+      riskAbortRef.current?.abort()
+      const controller = new AbortController()
+      riskAbortRef.current = controller
+
+      setRiskLoading(true)
+      setRiskError(null)
+      setSelectedRiskEvidenceId(null)
+
+      void analyzeRisk({ areaId: targetAreaId, layerIds: targetLayers }, controller.signal)
+        .then((response) => {
+          if (controller.signal.aborted) return
+          setRiskResult(response)
+          triggerFocusBounds(response.target.bbox)
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return
+          setRiskResult(null)
+          setRiskError(
+            error instanceof Error
+              ? error.message
+              : 'Falha ao executar análise de risco.',
+          )
+        })
+        .finally(() => {
+          if (riskAbortRef.current === controller) {
+            riskAbortRef.current = null
+            setRiskLoading(false)
+          }
+        })
+    },
+    [riskAreaId, riskLayerIds, triggerFocusBounds],
+  )
+
+  const handleRiskAreaIdChange = useCallback((nextAreaId: string) => {
+    riskAbortRef.current?.abort()
+    riskAbortRef.current = null
+    setRiskAreaId(nextAreaId)
+    setRiskLoading(false)
+    setRiskError(null)
+    setRiskResult(null)
+    setSelectedRiskEvidenceId(null)
+  }, [])
+
+  const handleToggleRiskLayerId = useCallback((layerId: LayerId) => {
+    riskAbortRef.current?.abort()
+    riskAbortRef.current = null
+    setRiskLoading(false)
+    setRiskError(null)
+    setRiskResult(null)
+    setSelectedRiskEvidenceId(null)
+    setRiskLayerIds((current) =>
+      current.includes(layerId)
+        ? current.filter((item) => item !== layerId)
+        : [...current, layerId],
+    )
+  }, [])
+
+  const handleAnalyzeAreaFromAreasTab = useCallback(
+    (area: AreaFeature) => {
+      setActiveTab('risk')
+      setRiskAreaId(area.properties.id)
+      setRiskResult(null)
+      setRiskError(null)
+      setSelectedRiskEvidenceId(null)
+      const effectiveLayers = riskLayerIds.length > 0 ? riskLayerIds : DEFAULT_RISK_LAYER_IDS
+      if (riskLayerIds.length === 0) {
+        setRiskLayerIds(DEFAULT_RISK_LAYER_IDS)
+      }
+      runRiskAnalysis(area.properties.id, effectiveLayers)
+    },
+    [riskLayerIds, runRiskAnalysis],
+  )
+
+  const handleSelectRiskEvidenceById = useCallback(
+    (evidenceId: string) => {
+      const matched = riskResult?.evidences.features.find(
+        (feature) => feature.properties.evidenceId === evidenceId,
+      )
+      if (!matched) return
+      setActiveTab('risk')
+      setSelectedRiskEvidenceId(evidenceId)
+      triggerFocusBounds(matched.bbox)
+    },
+    [riskResult, triggerFocusBounds],
+  )
+
   const features = collection?.features ?? []
   const areas = areasCollection?.features ?? []
   const activeSocioLayersCount = layersCatalog.filter((layer) => layerStates[layer.id]?.visible).length
@@ -899,12 +1040,12 @@ function App() {
           aria-label="Painel lateral de exploração territorial"
           className="flex max-h-[44dvh] min-h-0 w-full shrink-0 flex-col border-b border-border bg-background md:h-full md:max-h-none md:w-88 md:border-r md:border-b-0 lg:w-96"
         >
-          <div className="grid shrink-0 grid-cols-3 border-b border-border bg-muted/40 p-1 text-xs font-medium">
+          <div className="grid shrink-0 grid-cols-4 border-b border-border bg-muted/40 p-1 text-xs font-medium">
             <button
               type="button"
               onClick={() => switchTab('municipalities')}
               aria-pressed={activeTab === 'municipalities'}
-              className={`rounded-md px-1.5 py-1.5 transition-colors ${
+              className={`rounded-md px-1 py-1.5 transition-colors ${
                 activeTab === 'municipalities'
                   ? 'bg-background text-primary shadow-xs'
                   : 'text-muted-foreground hover:text-foreground'
@@ -916,7 +1057,7 @@ function App() {
               type="button"
               onClick={() => switchTab('areas')}
               aria-pressed={activeTab === 'areas'}
-              className={`rounded-md px-1.5 py-1.5 transition-colors ${
+              className={`rounded-md px-1 py-1.5 transition-colors ${
                 activeTab === 'areas'
                   ? 'bg-background text-primary shadow-xs'
                   : 'text-muted-foreground hover:text-foreground'
@@ -928,13 +1069,25 @@ function App() {
               type="button"
               onClick={() => switchTab('layers')}
               aria-pressed={activeTab === 'layers'}
-              className={`rounded-md px-1.5 py-1.5 transition-colors ${
+              className={`rounded-md px-1 py-1.5 transition-colors ${
                 activeTab === 'layers'
                   ? 'bg-background text-primary shadow-xs'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               Camadas{activeSocioLayersCount > 0 ? ` (${activeSocioLayersCount})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => switchTab('risk')}
+              aria-pressed={activeTab === 'risk'}
+              className={`rounded-md px-1 py-1.5 transition-colors ${
+                activeTab === 'risk'
+                  ? 'bg-background text-primary shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Risco
             </button>
           </div>
 
@@ -1037,6 +1190,7 @@ function App() {
               onSaveCreate={handleSaveCreate}
               onSaveUpdate={handleSaveUpdate}
               onDeleteArea={handleDeleteArea}
+              onAnalyzeAreaRisk={handleAnalyzeAreaFromAreasTab}
             />
           </div>
 
@@ -1061,6 +1215,28 @@ function App() {
               onClearSelectedFeature={() => setSelectedLayerFeature(null)}
             />
           </div>
+
+          <div className={activeTab === 'risk' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+            <RiskPanel
+              savedAreas={allSavedAreas}
+              catalog={layersCatalog}
+              selectedAreaId={riskAreaId}
+              onSelectedAreaIdChange={handleRiskAreaIdChange}
+              selectedLayerIds={riskLayerIds}
+              onToggleLayerId={handleToggleRiskLayerId}
+              onRunAnalysis={() => runRiskAnalysis()}
+              isLoading={riskLoading}
+              errorMessage={riskError}
+              result={riskResult}
+              selectedEvidenceId={selectedRiskEvidenceId}
+              onSelectEvidence={(evidence) => {
+                setSelectedRiskEvidenceId(evidence.properties.evidenceId)
+                triggerFocusBounds(evidence.bbox)
+              }}
+              onClearSelectedEvidence={() => setSelectedRiskEvidenceId(null)}
+              onFocusBounds={triggerFocusBounds}
+            />
+          </div>
         </aside>
 
         <MapView
@@ -1073,7 +1249,7 @@ function App() {
           selectedMunicipality={selectedMunicipality}
           layerVisible={layerVisible}
           focusRequest={focusRequest}
-          isLoadingData={isLoading || areasLoading || anySocioLayerLoading}
+          isLoadingData={isLoading || areasLoading || anySocioLayerLoading || riskLoading}
           isPointLookupPending={isPointLookupPending}
           pointLookupNote={pointLookupNote}
           onMapClickPoint={handleMapClickPoint}
@@ -1094,6 +1270,10 @@ function App() {
           layersInteractive={activeTab === 'layers'}
           onSelectLayerFeature={handleSelectLayerFeature}
           onViewportBboxChange={handleViewportBboxChange}
+          riskEvidences={activeTab === 'risk' ? (riskResult?.evidences ?? null) : null}
+          selectedRiskEvidenceId={selectedRiskEvidenceId}
+          riskInteractive={activeTab === 'risk'}
+          onSelectRiskEvidence={handleSelectRiskEvidenceById}
         />
       </main>
     </div>

@@ -5,9 +5,16 @@ import { AreasModule } from './areas/areas.module.js';
 import { HealthModule } from './health/health.module.js';
 import { LayersModule } from './layers/layers.module.js';
 import { MunicipalitiesModule } from './municipalities/municipalities.module.js';
+import { RiskModule } from './risk/risk.module.js';
 
 @Module({
-  imports: [HealthModule, MunicipalitiesModule, AreasModule, LayersModule],
+  imports: [
+    HealthModule,
+    MunicipalitiesModule,
+    AreasModule,
+    LayersModule,
+    RiskModule,
+  ],
   controllers: [AppController],
   providers: [AppService],
 })

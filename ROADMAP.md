@@ -20,7 +20,7 @@ O **AgroRisk AI** é um projeto autoral de portfólio e aprendizado voltado à i
 | `v0.2.0` | Inteligência geoespacial | `[x]` Concluída | Tag `v0.2.0` (merge `dev` → `main`) |
 | `v0.3.0` | Imóveis rurais e áreas de interesse | `[x]` Concluída | Tag `v0.3.0` (merge `dev` → `main`) |
 | `v0.4.0` | Camadas socioambientais | `[x]` Concluída | Tag `v0.4.0` (merge `dev` → `main`) |
-| `v0.5.0` | Motor de análise de riscos | `[ ]` Pendente | Não iniciada |
+| `v0.5.0` | Motor de análise de riscos | `[x]` Concluída | Tag `v0.5.0` (merge `dev` → `main`) |
 | `v0.6.0` | Engenharia de dados | `[ ]` Pendente | Não iniciada |
 | `v0.7.0` | Relatórios e histórico | `[ ]` Pendente | Não iniciada |
 | `v0.8.0` | Inteligência artificial | `[ ]` Pendente | Não iniciada |
@@ -72,14 +72,17 @@ O **AgroRisk AI** é um projeto autoral de portfólio e aprendizado voltado à i
 - [x] **Entrega 4:** Revisão independente do Codex (`01a2ae7e-3f7c-79c2-b693-89719c35dd97`, 8 achados corrigidos), verificação determinística no PostGIS real (`38 ms`, fallback `1e-9`, colapso `1e-12`, snapshot AOI `332.911,3524 ha` / `100%`), consultas WFS oficiais ao vivo (`icmbio_ucs_federais`, `icmbio_embargos` sem vazamento PII, `inpe_deter_amz` incluindo `outside_coverage`, `bbox_too_large` e tratamento de timeout `503`) e validação visual desktop (`1280x800`) e mobile (`390x844`) no navegador (`0` warnings, `0` issues no DevTools, zero regressões em `Municípios` e `Áreas`).
 - [x] Aprovação humana para commit, push, merge em `main` e tag `v0.4.0`.
 
-## v0.5.0 — Motor de análise de riscos `[ ]`
+## v0.5.0 — Motor de análise de riscos `[x]`
 
-**Critérios de conclusão:**
+**Conclusão comprovada:** tag `v0.5.0` em `main`, incluindo metodologia autoral versionada ([docs/risk-engine.md](docs/risk-engine.md)), backend determinístico `/risk` + união espacial anti-dupla-contagem em PostGIS, aba **Risco** e destaque de evidências recortadas no MapLibre, revisão independente do Codex (`01a2bd95-caa0-7a63-a3fb-7e0046bd62ee`), 346 testes unitários, 66 e2e, validação PostGIS/WFS real e validação visual desktop/mobile — commit `b806886`.
 
-- [ ] Cruzamento espacial determinístico entre imóvel/AOI e camadas socioambientais ativas.
-- [ ] Cálculo auditável de área/percentual de sobreposição, classificação de severidade e score explicável com evidências geográficas.
-- [ ] API e visualização dos resultados no painel e no mapa destacando as interseções.
-- [ ] Cobertura de testes para casos limítrofes (sem sobreposição, parcial, total, múltiplas camadas).
+**Critérios de conclusão e entregas incrementais:**
+
+- [x] **Entrega 1:** Especificação autoral determinística da metodologia de risco ([docs/risk-engine.md](docs/risk-engine.md), `methodologyVersion: "1.0.0"`, anti-dupla-contagem via `ST_Union`, evidências recortadas em `EPSG:4326`, transparência `complete`/`partial`/`insufficient` + `inconclusive`) e contrato compartilhado da API (`GET /risk/methodology` e `POST /risk/analyze`).
+- [x] **Entrega 2:** Backend determinístico `apps/api/src/risk/` (`GET /risk/methodology` e `POST /risk/analyze` com união espacial anti-dupla-contagem via `ST_Union`, evidências recortadas em `EPSG:4326`, fallback lazy `1e-9` com checagem de perda de partes, envelope retangular incerto no DETER, validação estrita de `geometry` e resiliência a indisponibilidade parcial de WFS) implementado via Codex (`01a2bd7d-f00e-7081-9ab0-31d77e24a429`) e validado com `build`, `lint`, `tsc --noEmit`, 346 testes unitários e 66 e2e.
+- [x] **Entrega 3:** Aba **Risco** em `apps/web` com execução sob demanda (AOI salva ou atalho **Risco** na aba Áreas), seleção de camadas, invalidação de resultados ao alterar entradas ou editar AOI, score/severidade/completude, `scoreBreakdown`, cards por camada, paginação acessível, legenda ajustada acima da escala e destaque das interseções recortadas restrito à aba **Risco** no MapLibre.
+- [x] **Entrega 4:** Revisão independente do Codex (`01a2bd95-caa0-7a63-a3fb-7e0046bd62ee`, 7 achados corrigidos), verificação no PostGIS real (`492,36 ha` líquidos vs `1.181,67 ha` soma bruta; `Teste 01`: **`98/100`** crítico/parcial com **`39.583,23 ha` / `11,89%`** removendo `201,91 ha` de dupla contagem; `2` camadas: **`78/100`** crítico/completo; SP ad-hoc `inconclusive`; *bowtie* `400`) e validação visual desktop (`1280×800`) e mobile (`390×844`) no navegador (**`0` erros, `0` warnings, `0` issues e `0` respostas HTTP não-2xx**).
+- [x] Aprovação humana para commit, push, merge em `main` e tag `v0.5.0`.
 
 ## v0.6.0 — Engenharia de dados `[ ]`
 

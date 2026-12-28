@@ -9,6 +9,7 @@ import {
   PenTool,
   RefreshCw,
   Search,
+  ShieldAlert,
   Trash2,
   Upload,
   X,
@@ -139,6 +140,7 @@ type AreasPanelProps = {
   onSaveCreate: (draftId: string, payload: CreateAreaPayload) => void
   onSaveUpdate: (draftId: string, id: string, payload: UpdateAreaPayload) => void
   onDeleteArea: (id: string) => void
+  onAnalyzeAreaRisk?: (area: AreaFeature) => void
 }
 
 function GeoJsonInputBox({
@@ -594,6 +596,7 @@ export function AreasPanel({
   onSaveCreate,
   onSaveUpdate,
   onDeleteArea,
+  onAnalyzeAreaRisk,
 }: AreasPanelProps) {
   const [showImportBox, setShowImportBox] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -866,6 +869,18 @@ export function AreasPanel({
                 <Maximize2 className="size-3.5" aria-hidden="true" />
                 Enquadrar
               </Button>
+              {onAnalyzeAreaRisk && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="border-rose-300 text-xs text-rose-800 hover:bg-rose-50"
+                  onClick={() => onAnalyzeAreaRisk(selectedArea)}
+                >
+                  <ShieldAlert className="size-3.5" aria-hidden="true" />
+                  Risco
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
