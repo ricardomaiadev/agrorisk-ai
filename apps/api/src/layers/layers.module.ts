@@ -8,5 +8,6 @@ import { LayersWfsClient } from './layers.wfs.js';
   imports: [DatabaseModule],
   controllers: [LayersController],
   providers: [LayersService, LayersWfsClient],
+  exports: [LayersWfsClient],
 })
 export class LayersModule {}

@@ -28,6 +28,7 @@ import type {
   MunicipalitiesFeatureCollection,
   MunicipalityFeature,
 } from '@/types/municipality'
+import type { RiskEvidenceCollection } from '@/types/risk'
 
 maplibre.setWorkerUrl(workerUrl)
 
@@ -64,6 +65,15 @@ const EMPTY_DRAW_COLLECTION = {
 }
 
 const EMPTY_SOCIO_COLLECTION = {
+  type: 'FeatureCollection' as const,
+  features: [],
+}
+
+const RISK_SOURCE_ID = 'risk-intersections'
+const RISK_FILL_LAYER_ID = 'risk-intersections-fill'
+const RISK_OUTLINE_LAYER_ID = 'risk-intersections-outline'
+
+const EMPTY_RISK_COLLECTION = {
   type: 'FeatureCollection' as const,
   features: [],
 }
@@ -200,6 +210,10 @@ type MapViewProps = {
   layersInteractive: boolean
   onSelectLayerFeature: (layerId: LayerId, featureId: string) => void
   onViewportBboxChange: (bbox: BBox) => void
+  riskEvidences: RiskEvidenceCollection | null
+  selectedRiskEvidenceId: string | null
+  riskInteractive: boolean
+  onSelectRiskEvidence: (evidenceId: string) => void
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -247,6 +261,10 @@ export function MapView({
   layersInteractive,
   onSelectLayerFeature,
   onViewportBboxChange,
+  riskEvidences,
+  selectedRiskEvidenceId,
+  riskInteractive,
+  onSelectRiskEvidence,
 }: MapViewProps) {
   const [longitude, latitude] = initialCenter
   const container = useRef<HTMLDivElement>(null)
@@ -273,11 +291,17 @@ export function MapView({
   const socioCatalogRef = useRef(socioLayersCatalog)
   const socioStatesRef = useRef(socioLayerStates)
   const selectedLayerFeatureRef = useRef(selectedLayerFeature)
+  const riskEvidencesRef = useRef<RiskEvidenceCollection | typeof EMPTY_RISK_COLLECTION>(
+    riskEvidences ?? EMPTY_RISK_COLLECTION,
+  )
+  const selectedRiskEvidenceIdRef = useRef<string>(selectedRiskEvidenceId ?? '')
+  const riskInteractiveRef = useRef(riskInteractive)
   const onMapClickPointRef = useRef(onMapClickPoint)
   const onSelectAreaRef = useRef(onSelectArea)
   const onAddDrawVertexRef = useRef(onAddDrawVertex)
   const onSelectLayerFeatureRef = useRef(onSelectLayerFeature)
   const onViewportBboxChangeRef = useRef(onViewportBboxChange)
+  const onSelectRiskEvidenceRef = useRef(onSelectRiskEvidence)
 
   const [coordinate, setCoordinate] = useState<LngLat | null>(null)
   const [hovered, setHovered] = useState<HoveredInfo | null>(null)
@@ -289,18 +313,22 @@ export function MapView({
     onAddDrawVertexRef.current = onAddDrawVertex
     onSelectLayerFeatureRef.current = onSelectLayerFeature
     onViewportBboxChangeRef.current = onViewportBboxChange
+    onSelectRiskEvidenceRef.current = onSelectRiskEvidence
     isDrawingRef.current = isDrawing
     areasInteractiveRef.current = areasInteractive
     layersInteractiveRef.current = layersInteractive
+    riskInteractiveRef.current = riskInteractive
   }, [
     onMapClickPoint,
     onSelectArea,
     onAddDrawVertex,
     onSelectLayerFeature,
     onViewportBboxChange,
+    onSelectRiskEvidence,
     isDrawing,
     areasInteractive,
     layersInteractive,
+    riskInteractive,
   ])
 
   useEffect(() => {
@@ -313,6 +341,8 @@ export function MapView({
     socioCatalogRef.current = socioLayersCatalog
     socioStatesRef.current = socioLayerStates
     selectedLayerFeatureRef.current = selectedLayerFeature
+    riskEvidencesRef.current = riskEvidences ?? EMPTY_RISK_COLLECTION
+    selectedRiskEvidenceIdRef.current = selectedRiskEvidenceId ?? ''
   }, [
     featureCollection,
     areasCollection,
@@ -324,6 +354,8 @@ export function MapView({
     socioLayersCatalog,
     socioLayerStates,
     selectedLayerFeature,
+    riskEvidences,
+    selectedRiskEvidenceId,
   ])
 
   const clearHoverState = (instance: LibreMap) => {
@@ -603,6 +635,17 @@ export function MapView({
         return
       }
 
+      if (riskInteractiveRef.current && styleReady.current && instance.getLayer(RISK_FILL_LAYER_ID)) {
+        const riskHits = instance.queryRenderedFeatures(event.point, {
+          layers: [RISK_FILL_LAYER_ID],
+        })
+        const evidenceId = riskHits[0]?.properties?.evidenceId
+        if (typeof evidenceId === 'string') {
+          onSelectRiskEvidenceRef.current(evidenceId)
+          return
+        }
+      }
+
       if (layersInteractiveRef.current && styleReady.current) {
         const visibleSocioFillLayers = socioCatalogRef.current
           .filter((item) => socioStatesRef.current[item.id]?.visible)
@@ -750,11 +793,91 @@ export function MapView({
       }
     }
 
+    const syncRiskLayer = () => {
+      const beforeLayerId = instance.getLayer(DRAW_FILL_LAYER_ID) ? DRAW_FILL_LAYER_ID : undefined
+      const selectedKey = selectedRiskEvidenceIdRef.current
+      if (!instance.getSource(RISK_SOURCE_ID)) {
+        instance.addSource(RISK_SOURCE_ID, {
+          type: 'geojson',
+          data: riskEvidencesRef.current as unknown as GeoJsonInput,
+        })
+      } else {
+        const source = instance.getSource(RISK_SOURCE_ID) as GeoJSONSource
+        source.setData(riskEvidencesRef.current as unknown as GeoJsonInput)
+      }
+
+      if (!instance.getLayer(RISK_FILL_LAYER_ID)) {
+        instance.addLayer(
+          {
+            id: RISK_FILL_LAYER_ID,
+            type: 'fill',
+            source: RISK_SOURCE_ID,
+            paint: {
+              'fill-color': [
+                'case',
+                ['==', ['get', 'evidenceId'], selectedKey],
+                '#be123c',
+                '#e11d48',
+              ],
+              'fill-opacity': [
+                'case',
+                ['==', ['get', 'evidenceId'], selectedKey],
+                0.7,
+                0.46,
+              ],
+            },
+          },
+          beforeLayerId,
+        )
+      } else {
+        instance.setPaintProperty(RISK_FILL_LAYER_ID, 'fill-color', [
+          'case',
+          ['==', ['get', 'evidenceId'], selectedKey],
+          '#be123c',
+          '#e11d48',
+        ])
+        instance.setPaintProperty(RISK_FILL_LAYER_ID, 'fill-opacity', [
+          'case',
+          ['==', ['get', 'evidenceId'], selectedKey],
+          0.7,
+          0.46,
+        ])
+      }
+
+      if (!instance.getLayer(RISK_OUTLINE_LAYER_ID)) {
+        instance.addLayer(
+          {
+            id: RISK_OUTLINE_LAYER_ID,
+            type: 'line',
+            source: RISK_SOURCE_ID,
+            paint: {
+              'line-color': '#881337',
+              'line-width': [
+                'case',
+                ['==', ['get', 'evidenceId'], selectedKey],
+                3.6,
+                2.2,
+              ],
+            },
+          },
+          beforeLayerId,
+        )
+      } else {
+        instance.setPaintProperty(RISK_OUTLINE_LAYER_ID, 'line-width', [
+          'case',
+          ['==', ['get', 'evidenceId'], selectedKey],
+          3.6,
+          2.2,
+        ])
+      }
+    }
+
     const handleLoad = () => {
       setMapError(false)
       styleReady.current = true
       ensureMunicipalitiesLayers()
       syncSocioLayers()
+      syncRiskLayer()
       emitViewportBbox()
       instance.on('mousemove', FILL_LAYER_ID, handleMouseMove)
       instance.on('mouseleave', FILL_LAYER_ID, handleMouseLeave)
@@ -978,6 +1101,38 @@ export function MapView({
     )
   }, [focusRequest])
 
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || !styleReady.current) return
+    const selectedKey = selectedRiskEvidenceId ?? ''
+    const source = instance.getSource(RISK_SOURCE_ID) as GeoJSONSource | undefined
+    if (source) {
+      source.setData((riskEvidences ?? EMPTY_RISK_COLLECTION) as unknown as GeoJsonInput)
+    }
+    if (instance.getLayer(RISK_FILL_LAYER_ID)) {
+      instance.setPaintProperty(RISK_FILL_LAYER_ID, 'fill-color', [
+        'case',
+        ['==', ['get', 'evidenceId'], selectedKey],
+        '#be123c',
+        '#e11d48',
+      ])
+      instance.setPaintProperty(RISK_FILL_LAYER_ID, 'fill-opacity', [
+        'case',
+        ['==', ['get', 'evidenceId'], selectedKey],
+        0.7,
+        0.46,
+      ])
+    }
+    if (instance.getLayer(RISK_OUTLINE_LAYER_ID)) {
+      instance.setPaintProperty(RISK_OUTLINE_LAYER_ID, 'line-width', [
+        'case',
+        ['==', ['get', 'evidenceId'], selectedKey],
+        3.6,
+        2.2,
+      ])
+    }
+  }, [riskEvidences, selectedRiskEvidenceId])
+
   function handleResetCamera() {
     onResetView()
     if (!map.current) return
@@ -1049,7 +1204,7 @@ export function MapView({
           <div ref={container} className="map-view h-full w-full" />
         </div>
 
-        {hovered && !layersInteractive && (
+        {hovered && !layersInteractive && !riskInteractive && (
           <div
             role="status"
             aria-live="polite"
@@ -1071,15 +1226,30 @@ export function MapView({
           </div>
         )}
 
-        {socioLayersCatalog.some((layer) => socioLayerStates[layer.id]?.visible) && (
+        {(socioLayersCatalog.some((layer) => socioLayerStates[layer.id]?.visible) ||
+          (riskEvidences && riskEvidences.features.length > 0)) && (
           <div
             aria-label="Legenda de camadas ativas"
-            className="pointer-events-none absolute bottom-10 left-3 z-10 hidden max-w-60 rounded-lg border border-border bg-background/95 px-2.5 py-2 text-xs shadow-md backdrop-blur-xs sm:block"
+            className="pointer-events-none absolute bottom-12 left-3 z-10 hidden max-w-60 rounded-lg border border-border bg-background/95 px-2.5 py-2 text-xs shadow-md backdrop-blur-xs sm:block"
           >
             <p className="mb-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
               Camadas ativas
             </p>
             <ul className="space-y-1">
+              {riskEvidences && riskEvidences.features.length > 0 && (
+                <li className="flex items-center justify-between gap-3 text-[11px]">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="inline-block size-2.5 shrink-0 rounded-xs border border-[#881337] bg-[#e11d48]/70"
+                    />
+                    <span className="truncate font-medium text-foreground">Interseções de risco</span>
+                  </span>
+                  <span className="shrink-0 font-semibold text-rose-800 tabular-nums">
+                    {riskEvidences.features.length}
+                  </span>
+                </li>
+              )}
               {socioLayersCatalog
                 .filter((layer) => socioLayerStates[layer.id]?.visible)
                 .map((layer) => {
@@ -1148,6 +1318,8 @@ export function MapView({
               </>
             ) : isDrawing ? (
               'Clique no mapa ou use "Marcar centro" para adicionar vértices.'
+            ) : riskInteractive ? (
+              'Clique em uma interseção destacada para inspecionar a evidência.'
             ) : layersInteractive ? (
               'Clique em uma feição socioambiental ou ative camadas no painel.'
             ) : areasInteractive ? (
