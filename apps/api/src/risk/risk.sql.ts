@@ -1,11 +1,11 @@
 export const riskTargetFromAreaSql = `
-  SELECT id, name, origin,
+  SELECT id, name, origin, car_code,
     ROUND((ST_Area(geom_4326::geography) / 10000.0)::numeric, 4)::double precision AS area_ha,
     ARRAY[ST_XMin(geom_4326), ST_YMin(geom_4326),
           ST_XMax(geom_4326), ST_YMax(geom_4326)] AS bbox,
     ST_AsGeoJSON(geom, 15, 0) AS geom_4674_json
   FROM (
-    SELECT id, name, origin, geom, ST_Transform(geom, 4326) AS geom_4326
+    SELECT id, name, origin, car_code, geom, ST_Transform(geom, 4326) AS geom_4326
     FROM geo.areas_of_interest
     WHERE id = $1::uuid
   ) AS area

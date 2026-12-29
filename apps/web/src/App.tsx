@@ -5,7 +5,9 @@ import { DatasetsDialog } from '@/components/datasets-dialog'
 import { LayersPanel } from '@/components/layers-panel'
 import { MapView } from '@/components/map-view'
 import { MunicipalityPanel } from '@/components/municipality-panel'
-import { RiskPanel } from '@/components/risk-panel'
+import { RiskCompareDialog } from '@/components/risk-compare-dialog'
+import { RiskPanel, type RiskSubTab } from '@/components/risk-panel'
+import { RiskReportDialog } from '@/components/risk-report-dialog'
 import {
   createArea,
   deleteArea,
@@ -24,7 +26,15 @@ import {
   fetchLayersCatalog,
 } from '@/lib/layers-api'
 import { fetchMunicipalities, fetchMunicipalityByPoint } from '@/lib/municipalities-api'
-import { analyzeRisk } from '@/lib/risk-api'
+import {
+  compareRiskAnalyses,
+  createRiskAnalysis,
+  deleteRiskAnalysis,
+  downloadRiskReport,
+  fetchRiskAnalyses,
+  fetchRiskAnalysisById,
+  triggerBrowserDownload,
+} from '@/lib/reports-api'
 import type {
   AreaFeature,
   AreaGeometryInput,
@@ -50,7 +60,13 @@ import type {
   MunicipalitiesFeatureCollection,
   MunicipalityFeature,
 } from '@/types/municipality'
-import type { RiskAnalysisResponse } from '@/types/risk'
+import type {
+  RiskAnalysisRecord,
+  RiskAnalysisSummaryItem,
+  RiskComparisonResponse,
+  RiskReportFormat,
+} from '@/types/report'
+import type { RiskSeverity } from '@/types/risk'
 
 const BRAZIL_CENTER: [number, number] = [-53.2, -14.2]
 const BRAZIL_ZOOM = 4
@@ -121,13 +137,35 @@ function App() {
   const [viewportBbox, setViewportBbox] = useState<BBox | null>(null)
   const [selectedLayerFeature, setSelectedLayerFeature] = useState<LayerFeature | null>(null)
 
-  // Risk analysis engine (v0.5.0) state
+  // Risk analysis engine & history/reports (v0.5.0 / v0.7.0) state
+  const [riskSubTab, setRiskSubTab] = useState<RiskSubTab>('analysis')
   const [riskAreaId, setRiskAreaId] = useState('')
   const [riskLayerIds, setRiskLayerIds] = useState<LayerId[]>(DEFAULT_RISK_LAYER_IDS)
-  const [riskResult, setRiskResult] = useState<RiskAnalysisResponse | null>(null)
+  const [riskResult, setRiskResult] = useState<RiskAnalysisRecord | null>(null)
   const [riskLoading, setRiskLoading] = useState(false)
   const [riskError, setRiskError] = useState<string | null>(null)
   const [selectedRiskEvidenceId, setSelectedRiskEvidenceId] = useState<string | null>(null)
+
+  const [historyItems, setHistoryItems] = useState<RiskAnalysisSummaryItem[]>([])
+  const [historyTotalCount, setHistoryTotalCount] = useState(0)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [historyAreaFilter, setHistoryAreaFilter] = useState('')
+  const [historySeverityFilter, setHistorySeverityFilter] = useState<RiskSeverity | 'all'>('all')
+  const [historyReloadTick, setHistoryReloadTick] = useState(0)
+  const [loadingSnapshotId, setLoadingSnapshotId] = useState<string | null>(null)
+  const [deletingSnapshotId, setDeletingSnapshotId] = useState<string | null>(null)
+
+  const [compareSelection, setCompareSelection] = useState<string[]>([])
+  const [compareDialogOpen, setCompareDialogOpen] = useState(false)
+  const [compareLoading, setCompareLoading] = useState(false)
+  const [compareError, setCompareError] = useState<string | null>(null)
+  const [compareResult, setCompareResult] = useState<RiskComparisonResponse | null>(null)
+
+  const [reportDialogOpen, setReportDialogOpen] = useState(false)
+  const [reportAnalysis, setReportAnalysis] = useState<RiskAnalysisRecord | null>(null)
+  const [reportDownloadingFormat, setReportDownloadingFormat] = useState<RiskReportFormat | null>(null)
+  const [reportDownloadError, setReportDownloadError] = useState<string | null>(null)
 
   // Data engineering & lineage (v0.6.0) dialog state
   const [datasetsDialogOpen, setDatasetsDialogOpen] = useState(false)
@@ -141,6 +179,10 @@ function App() {
   const previewAbortRef = useRef<AbortController | null>(null)
   const layerAbortRefs = useRef<Record<string, AbortController>>({})
   const riskAbortRef = useRef<AbortController | null>(null)
+  const historyAbortRef = useRef<AbortController | null>(null)
+  const snapshotAbortRef = useRef<AbortController | null>(null)
+  const compareAbortRef = useRef<AbortController | null>(null)
+  const reportDownloadAbortRef = useRef<AbortController | null>(null)
   const datasetsAbortRef = useRef<AbortController | null>(null)
   const activeDraftIdRef = useRef<string | null>(null)
   const draftCounterRef = useRef(0)
@@ -939,6 +981,94 @@ function App() {
     setViewportBbox(bbox)
   }, [])
 
+  const HISTORY_PAGE_SIZE = 20
+
+  const loadHistory = useCallback(
+    (offset = 0, append = false) => {
+      historyAbortRef.current?.abort()
+      const controller = new AbortController()
+      historyAbortRef.current = controller
+
+      setHistoryLoading(true)
+      setHistoryError(null)
+
+      void fetchRiskAnalyses(
+        {
+          areaId: historyAreaFilter || undefined,
+          severity: historySeverityFilter === 'all' ? undefined : historySeverityFilter,
+          limit: HISTORY_PAGE_SIZE,
+          offset,
+        },
+        controller.signal,
+      )
+        .then((response) => {
+          if (controller.signal.aborted) return
+          setHistoryTotalCount(response.totalCount)
+          setHistoryItems((current) => {
+            if (!append) return response.items
+            const seen = new Set(current.map((item) => item.id))
+            return [...current, ...response.items.filter((item) => !seen.has(item.id))]
+          })
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return
+          setHistoryError(
+            error instanceof Error ? error.message : 'Falha ao carregar o histórico de análises.',
+          )
+        })
+        .finally(() => {
+          if (historyAbortRef.current === controller) {
+            historyAbortRef.current = null
+            setHistoryLoading(false)
+          }
+        })
+    },
+    [historyAreaFilter, historySeverityFilter],
+  )
+
+  useEffect(() => {
+    historyAbortRef.current?.abort()
+    const controller = new AbortController()
+    historyAbortRef.current = controller
+    let active = true
+
+    async function load() {
+      setHistoryLoading(true)
+      setHistoryError(null)
+      try {
+        const response = await fetchRiskAnalyses(
+          {
+            areaId: historyAreaFilter || undefined,
+            severity: historySeverityFilter === 'all' ? undefined : historySeverityFilter,
+            limit: HISTORY_PAGE_SIZE,
+            offset: 0,
+          },
+          controller.signal,
+        )
+        if (!active || controller.signal.aborted) return
+        setHistoryTotalCount(response.totalCount)
+        setHistoryItems(response.items)
+      } catch (error) {
+        if (!active || controller.signal.aborted) return
+        setHistoryError(
+          error instanceof Error ? error.message : 'Falha ao carregar o histórico de análises.',
+        )
+      } finally {
+        if (active && historyAbortRef.current === controller) {
+          historyAbortRef.current = null
+          setHistoryLoading(false)
+        }
+      }
+    }
+
+    void load()
+
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [historyAreaFilter, historySeverityFilter, historyReloadTick])
+
   const runRiskAnalysis = useCallback(
     (overrideAreaId?: string, overrideLayerIds?: LayerId[]) => {
       const targetAreaId = overrideAreaId ?? riskAreaId
@@ -946,18 +1076,24 @@ function App() {
       if (!targetAreaId || targetLayers.length === 0) return
 
       riskAbortRef.current?.abort()
+      snapshotAbortRef.current?.abort()
+      snapshotAbortRef.current = null
+      setLoadingSnapshotId(null)
       const controller = new AbortController()
       riskAbortRef.current = controller
 
+      setRiskSubTab('analysis')
       setRiskLoading(true)
       setRiskError(null)
+      setReportDownloadError(null)
       setSelectedRiskEvidenceId(null)
 
-      void analyzeRisk({ areaId: targetAreaId, layerIds: targetLayers }, controller.signal)
+      void createRiskAnalysis({ areaId: targetAreaId, layerIds: targetLayers }, controller.signal)
         .then((response) => {
           if (controller.signal.aborted) return
           setRiskResult(response)
           triggerFocusBounds(response.target.bbox)
+          setHistoryReloadTick((tick) => tick + 1)
         })
         .catch((error) => {
           if (controller.signal.aborted) return
@@ -977,6 +1113,184 @@ function App() {
     },
     [riskAreaId, riskLayerIds, triggerFocusBounds],
   )
+
+  const handleOpenSnapshot = useCallback(
+    (id: string, openReportAfter: boolean) => {
+      snapshotAbortRef.current?.abort()
+      riskAbortRef.current?.abort()
+      riskAbortRef.current = null
+      setRiskLoading(false)
+      const controller = new AbortController()
+      snapshotAbortRef.current = controller
+
+      setLoadingSnapshotId(id)
+      setHistoryError(null)
+      setReportDownloadError(null)
+
+      void fetchRiskAnalysisById(id, controller.signal)
+        .then((record) => {
+          if (controller.signal.aborted) return
+          if (openReportAfter) {
+            setReportAnalysis(record)
+            setReportDialogOpen(true)
+          } else {
+            setRiskResult(record)
+            if (record.target.areaId) {
+              setRiskAreaId(record.target.areaId)
+            }
+            setSelectedRiskEvidenceId(null)
+            setRiskError(null)
+            triggerFocusBounds(record.target.bbox)
+            setRiskSubTab('analysis')
+          }
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return
+          setHistoryError(
+            error instanceof Error ? error.message : 'Falha ao abrir snapshot salvo.',
+          )
+        })
+        .finally(() => {
+          if (snapshotAbortRef.current === controller) {
+            snapshotAbortRef.current = null
+            setLoadingSnapshotId(null)
+          }
+        })
+    },
+    [triggerFocusBounds],
+  )
+
+  const handleDeleteSnapshot = useCallback((id: string) => {
+    historyAbortRef.current?.abort()
+    historyAbortRef.current = null
+    setDeletingSnapshotId(id)
+    setHistoryError(null)
+
+    void deleteRiskAnalysis(id)
+      .then(() => {
+        setHistoryItems((current) => current.filter((item) => item.id !== id))
+        setHistoryTotalCount((count) => Math.max(0, count - 1))
+        setCompareSelection((current) => current.filter((itemId) => itemId !== id))
+        setReportAnalysis((current) => {
+          if (current?.id === id) {
+            setReportDialogOpen(false)
+            return null
+          }
+          return current
+        })
+        setRiskResult((current) => {
+          if (current?.id === id) {
+            setSelectedRiskEvidenceId(null)
+            return null
+          }
+          return current
+        })
+      })
+      .catch((error) => {
+        setHistoryError(
+          error instanceof Error ? error.message : 'Falha ao excluir snapshot de análise.',
+        )
+      })
+      .finally(() => {
+        setDeletingSnapshotId((current) => (current === id ? null : current))
+      })
+  }, [])
+
+  const handleToggleCompareSelection = useCallback((id: string) => {
+    setCompareSelection((current) => {
+      if (current.includes(id)) {
+        return current.filter((itemId) => itemId !== id)
+      }
+      if (current.length >= 2) {
+        return [current[1], id]
+      }
+      return [...current, id]
+    })
+  }, [])
+
+  const executeComparison = useCallback((baseId: string, targetId: string) => {
+    compareAbortRef.current?.abort()
+    const controller = new AbortController()
+    compareAbortRef.current = controller
+
+    setCompareDialogOpen(true)
+    setCompareLoading(true)
+    setCompareError(null)
+
+    void compareRiskAnalyses(baseId, targetId, controller.signal)
+      .then((response) => {
+        if (controller.signal.aborted) return
+        setCompareResult(response)
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return
+        setCompareResult(null)
+        setCompareError(
+          error instanceof Error ? error.message : 'Falha ao comparar análises selecionadas.',
+        )
+      })
+      .finally(() => {
+        if (compareAbortRef.current === controller) {
+          compareAbortRef.current = null
+          setCompareLoading(false)
+        }
+      })
+  }, [])
+
+  const handleRunCompare = useCallback(() => {
+    if (compareSelection.length !== 2) return
+    executeComparison(compareSelection[0], compareSelection[1])
+  }, [compareSelection, executeComparison])
+
+  const handleSwapComparison = useCallback(() => {
+    if (!compareResult) return
+    const nextBase = compareResult.target.id
+    const nextTarget = compareResult.base.id
+    setCompareSelection([nextBase, nextTarget])
+    executeComparison(nextBase, nextTarget)
+  }, [compareResult, executeComparison])
+
+  const handleCloseCompareDialog = useCallback(() => {
+    compareAbortRef.current?.abort()
+    compareAbortRef.current = null
+    setCompareLoading(false)
+    setCompareDialogOpen(false)
+  }, [])
+
+  const handleDownloadReport = useCallback((id: string, format: RiskReportFormat) => {
+    reportDownloadAbortRef.current?.abort()
+    const controller = new AbortController()
+    reportDownloadAbortRef.current = controller
+
+    setReportDownloadingFormat(format)
+    setReportDownloadError(null)
+
+    void downloadRiskReport(id, format, controller.signal)
+      .then(({ blob, filename }) => {
+        if (controller.signal.aborted) return
+        triggerBrowserDownload(blob, filename)
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return
+        setReportDownloadError(
+          error instanceof Error ? error.message : 'Falha ao exportar relatório.',
+        )
+      })
+      .finally(() => {
+        if (reportDownloadAbortRef.current === controller) {
+          reportDownloadAbortRef.current = null
+          setReportDownloadingFormat(null)
+        }
+      })
+  }, [])
+
+  const handleCloseReportDialog = useCallback(() => {
+    reportDownloadAbortRef.current?.abort()
+    reportDownloadAbortRef.current = null
+    setReportDownloadingFormat(null)
+    setReportDialogOpen(false)
+    setReportAnalysis(null)
+  }, [])
 
   const handleRiskAreaIdChange = useCallback((nextAreaId: string) => {
     riskAbortRef.current?.abort()
@@ -1087,6 +1401,9 @@ function App() {
 
   return (
     <div className="flex h-dvh min-h-80 flex-col">
+      <div
+        className={`flex min-h-0 flex-1 flex-col ${reportDialogOpen ? 'print-hide-when-report-open' : ''}`}
+      >
       <header className="flex h-16 shrink-0 items-center justify-between gap-3 bg-[#0b4c32] px-4 text-white sm:gap-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-4">
           <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[#107343]">
@@ -1298,6 +1615,8 @@ function App() {
 
           <div className={activeTab === 'risk' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
             <RiskPanel
+              subTab={riskSubTab}
+              onSubTabChange={setRiskSubTab}
               savedAreas={allSavedAreas}
               catalog={layersCatalog}
               selectedAreaId={riskAreaId}
@@ -1315,6 +1634,36 @@ function App() {
               }}
               onClearSelectedEvidence={() => setSelectedRiskEvidenceId(null)}
               onFocusBounds={triggerFocusBounds}
+              onOpenReport={() => {
+                setReportDownloadError(null)
+                setReportAnalysis(riskResult)
+                setReportDialogOpen(true)
+              }}
+              onDownloadReport={handleDownloadReport}
+              downloadingFormat={reportDownloadingFormat}
+              reportDownloadError={reportDownloadError}
+              historyItems={historyItems}
+              historyTotalCount={historyTotalCount}
+              historyLoading={historyLoading}
+              historyError={historyError}
+              historyAreaFilter={historyAreaFilter}
+              onHistoryAreaFilterChange={setHistoryAreaFilter}
+              historySeverityFilter={historySeverityFilter}
+              onHistorySeverityFilterChange={setHistorySeverityFilter}
+              onRefreshHistory={() => loadHistory(0, false)}
+              onLoadMoreHistory={() => {
+                if (historyItems.length <= 10000) {
+                  loadHistory(historyItems.length, true)
+                }
+              }}
+              onOpenSnapshot={handleOpenSnapshot}
+              loadingSnapshotId={loadingSnapshotId}
+              onDeleteSnapshot={handleDeleteSnapshot}
+              deletingSnapshotId={deletingSnapshotId}
+              compareSelection={compareSelection}
+              onToggleCompareSelection={handleToggleCompareSelection}
+              onClearCompareSelection={() => setCompareSelection([])}
+              onRunCompare={handleRunCompare}
             />
           </div>
         </aside>
@@ -1356,6 +1705,7 @@ function App() {
           onSelectRiskEvidence={handleSelectRiskEvidenceById}
         />
       </main>
+      </div>
 
       <DatasetsDialog
         open={datasetsDialogOpen}
@@ -1366,6 +1716,26 @@ function App() {
         quality={datasetQuality}
         onClose={handleCloseDatasetsDialog}
         onRefresh={loadDatasetsOverview}
+      />
+
+      <RiskReportDialog
+        open={reportDialogOpen}
+        analysis={reportAnalysis}
+        downloadingFormat={reportDownloadingFormat}
+        downloadError={reportDownloadError}
+        onClose={handleCloseReportDialog}
+        onDownload={(format) => {
+          if (reportAnalysis) handleDownloadReport(reportAnalysis.id, format)
+        }}
+      />
+
+      <RiskCompareDialog
+        open={compareDialogOpen}
+        loading={compareLoading}
+        errorMessage={compareError}
+        comparison={compareResult}
+        onClose={handleCloseCompareDialog}
+        onSwap={handleSwapComparison}
       />
     </div>
   )

@@ -2,13 +2,21 @@ import {
   AlertTriangle,
   CheckCircle2,
   CloudOff,
+  Download,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  GitCompareArrows,
   HelpCircle,
+  History,
   Info,
   Loader2,
   Maximize2,
   Play,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react'
 import { useRef, useState } from 'react'
@@ -17,7 +25,11 @@ import type { AreaFeature } from '@/types/area'
 import type { LayerCatalogItem, LayerId } from '@/types/layer'
 import type { BBox } from '@/types/municipality'
 import type {
-  RiskAnalysisResponse,
+  RiskAnalysisRecord,
+  RiskAnalysisSummaryItem,
+  RiskReportFormat,
+} from '@/types/report'
+import type {
   RiskCompleteness,
   RiskEvidenceFeature,
   RiskLayerStatus,
@@ -147,7 +159,11 @@ function formatDateTime(iso: string): string {
   })
 }
 
+export type RiskSubTab = 'analysis' | 'history'
+
 type RiskPanelProps = {
+  subTab: RiskSubTab
+  onSubTabChange: (tab: RiskSubTab) => void
   savedAreas: AreaFeature[]
   catalog: LayerCatalogItem[]
   selectedAreaId: string
@@ -157,14 +173,38 @@ type RiskPanelProps = {
   onRunAnalysis: () => void
   isLoading: boolean
   errorMessage: string | null
-  result: RiskAnalysisResponse | null
+  result: RiskAnalysisRecord | null
   selectedEvidenceId: string | null
   onSelectEvidence: (evidence: RiskEvidenceFeature) => void
   onClearSelectedEvidence: () => void
   onFocusBounds: (bbox: BBox) => void
+  onOpenReport: () => void
+  onDownloadReport: (id: string, format: RiskReportFormat) => void
+  downloadingFormat: RiskReportFormat | null
+  reportDownloadError: string | null
+  historyItems: RiskAnalysisSummaryItem[]
+  historyTotalCount: number
+  historyLoading: boolean
+  historyError: string | null
+  historyAreaFilter: string
+  onHistoryAreaFilterChange: (areaId: string) => void
+  historySeverityFilter: RiskSeverity | 'all'
+  onHistorySeverityFilterChange: (severity: RiskSeverity | 'all') => void
+  onRefreshHistory: () => void
+  onLoadMoreHistory: () => void
+  onOpenSnapshot: (id: string, openReportAfter: boolean) => void
+  loadingSnapshotId: string | null
+  onDeleteSnapshot: (id: string) => void
+  deletingSnapshotId: string | null
+  compareSelection: string[]
+  onToggleCompareSelection: (id: string) => void
+  onClearCompareSelection: () => void
+  onRunCompare: () => void
 }
 
 export function RiskPanel({
+  subTab,
+  onSubTabChange,
   savedAreas,
   catalog,
   selectedAreaId,
@@ -179,8 +219,31 @@ export function RiskPanel({
   onSelectEvidence,
   onClearSelectedEvidence,
   onFocusBounds,
+  onOpenReport,
+  onDownloadReport,
+  downloadingFormat,
+  reportDownloadError,
+  historyItems,
+  historyTotalCount,
+  historyLoading,
+  historyError,
+  historyAreaFilter,
+  onHistoryAreaFilterChange,
+  historySeverityFilter,
+  onHistorySeverityFilterChange,
+  onRefreshHistory,
+  onLoadMoreHistory,
+  onOpenSnapshot,
+  loadingSnapshotId,
+  onDeleteSnapshot,
+  deletingSnapshotId,
+  compareSelection,
+  onToggleCompareSelection,
+  onClearCompareSelection,
+  onRunCompare,
 }: RiskPanelProps) {
   const [visibleEvidences, setVisibleEvidences] = useState(30)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const evidenceCardRef = useRef<HTMLElement>(null)
 
   const selectedEvidence = result?.evidences.features.find(
@@ -192,16 +255,316 @@ export function RiskPanel({
 
   return (
     <div aria-label="Painel do motor de análise de riscos" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-col gap-3 border-b border-border p-4">
-        <div>
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">
-            Análise de Riscos
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Cruzamento espacial determinístico (v1.0.0) com evidências recortadas e sem dupla contagem.
-          </p>
+      <div className="flex shrink-0 flex-col gap-2.5 border-b border-border p-3 pb-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold tracking-tight text-foreground">
+              Análise de Riscos
+            </h2>
+            <p className="text-[11px] text-muted-foreground">
+              Cruzamento determinístico (v1.0.0), snapshots persistidos e relatórios.
+            </p>
+          </div>
         </div>
 
+        <div
+          role="tablist"
+          aria-label="Seções de análise de risco"
+          className="grid grid-cols-2 rounded-md border border-border bg-muted/40 p-0.5 text-xs font-medium"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'analysis'}
+            onClick={() => onSubTabChange('analysis')}
+            className={`rounded px-2 py-1 transition-colors ${
+              subTab === 'analysis'
+                ? 'bg-background text-primary shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            Análise
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'history'}
+            onClick={() => onSubTabChange('history')}
+            className={`inline-flex items-center justify-center gap-1 rounded px-2 py-1 transition-colors ${
+              subTab === 'history'
+                ? 'bg-background text-primary shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <History className="size-3" aria-hidden="true" />
+            <span>Histórico{historyTotalCount > 0 ? ` (${historyTotalCount})` : ''}</span>
+          </button>
+        </div>
+      </div>
+
+      {subTab === 'history' ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex flex-col gap-2 border-b border-border bg-muted/20 p-3">
+            <div className="flex items-center gap-1.5">
+              <select
+                id="risk-history-area-filter"
+                name="riskHistoryArea"
+                aria-label="Filtrar histórico por área"
+                value={historyAreaFilter}
+                onChange={(event) => onHistoryAreaFilterChange(event.target.value)}
+                className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <option value="">Todas as áreas</option>
+                {savedAreas.map((area) => (
+                  <option key={area.properties.id} value={area.properties.id}>
+                    {area.properties.name}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                onClick={onRefreshHistory}
+                disabled={historyLoading}
+                aria-label="Atualizar histórico de análises"
+                className="size-8 shrink-0"
+              >
+                {historyLoading ? (
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                )}
+              </Button>
+            </div>
+
+            <select
+              id="risk-history-severity-filter"
+              name="riskHistorySeverity"
+              aria-label="Filtrar histórico por severidade"
+              value={historySeverityFilter}
+              onChange={(event) =>
+                onHistorySeverityFilterChange(event.target.value as RiskSeverity | 'all')
+              }
+              className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              <option value="all">Todas as severidades</option>
+              <option value="critical">Crítico</option>
+              <option value="high">Alto</option>
+              <option value="medium">Moderado</option>
+              <option value="low">Baixo</option>
+              <option value="none">Sem restrições</option>
+              <option value="inconclusive">Inconclusivo</option>
+            </select>
+
+            {compareSelection.length > 0 && (
+              <div className="space-y-1.5 rounded-md border border-primary/30 bg-primary/5 p-2 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="font-medium text-foreground">
+                    Comparação: A #{compareSelection[0].slice(0, 8)}
+                    {compareSelection[1] ? ` → B #${compareSelection[1].slice(0, 8)}` : ' (escolha B)'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onClearCompareSelection}
+                    className="text-[10px] font-medium text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    Limpar
+                  </button>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={compareSelection.length !== 2}
+                  onClick={onRunCompare}
+                  className="h-7 w-full bg-primary text-[11px] text-primary-foreground hover:bg-primary/90"
+                >
+                  <GitCompareArrows className="size-3.5" aria-hidden="true" />
+                  Comparar (A → B)
+                </Button>
+              </div>
+            )}
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+            {historyError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-300 bg-red-50 p-2.5 text-xs text-red-950"
+              >
+                {historyError}
+              </div>
+            )}
+
+            {historyLoading && historyItems.length === 0 && (
+              <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                Carregando histórico...
+              </div>
+            )}
+
+            {!historyLoading && !historyError && historyItems.length === 0 && (
+              <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                <History className="mx-auto mb-2 size-6 text-primary/50" aria-hidden="true" />
+                <p className="font-medium text-foreground">Nenhuma análise registrada</p>
+                <p className="mt-1 leading-snug">
+                  Execute uma análise na aba <strong>Análise</strong> para salvar o primeiro snapshot auditável.
+                </p>
+              </div>
+            )}
+
+            {historyItems.map((item) => {
+              const compareIdx = compareSelection.indexOf(item.id)
+              const isSelectedForCompare = compareIdx !== -1
+              const isConfirmingDelete = confirmDeleteId === item.id
+              const isLoadingItem = loadingSnapshotId === item.id
+              const isDeletingItem = deletingSnapshotId === item.id
+              const isCurrentOpen = result?.id === item.id
+
+              return (
+                <article
+                  key={item.id}
+                  className={`space-y-2 rounded-lg border p-2.5 text-xs ${
+                    isCurrentOpen
+                      ? 'border-primary/60 bg-primary/5'
+                      : 'border-border bg-background'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-foreground">
+                        {item.target.areaName ?? 'Geometria avulsa'}
+                      </p>
+                      <p className="text-[10px] text-muted-foreground">
+                        #{item.id.slice(0, 8)} • {formatDateTime(item.analyzedAt)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${SEVERITY_CONFIG[item.summary.severity].badgeClass}`}
+                      >
+                        {item.summary.score !== null ? `${item.summary.score} • ` : ''}
+                        {SEVERITY_CONFIG[item.summary.severity].label}
+                      </span>
+                      <span
+                        className={`rounded border px-1 py-0 text-[9px] font-medium ${COMPLETENESS_CONFIG[item.summary.completeness].badgeClass}`}
+                      >
+                        {COMPLETENESS_CONFIG[item.summary.completeness].label}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] tabular-nums text-muted-foreground">
+                    Afetada: <strong className="text-foreground">{areaHaFormat.format(item.summary.totalAffectedAreaHa)} ha</strong> ({pctFormat.format(item.summary.totalAffectedPct)}%) •{' '}
+                    {item.summary.totalEvidenceCount} evid. • {item.datasetEditionCount} ed.
+                  </p>
+
+                  {isConfirmingDelete ? (
+                    <div className="flex items-center justify-between gap-2 rounded border border-red-200 bg-red-50 px-2 py-1.5 text-[11px]">
+                      <span className="text-red-950">Excluir snapshot?</span>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={isDeletingItem}
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="h-6 px-2 text-[10px]"
+                        >
+                          Cancelar
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isDeletingItem}
+                          onClick={() => {
+                            setConfirmDeleteId(null)
+                            onDeleteSnapshot(item.id)
+                          }}
+                          className="h-6 bg-destructive px-2 text-[10px] text-white hover:bg-destructive/90"
+                        >
+                          {isDeletingItem ? (
+                            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                          ) : (
+                            'Confirmar'
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isLoadingItem}
+                        onClick={() => onOpenSnapshot(item.id, false)}
+                        className="h-6 px-2 text-[10px]"
+                      >
+                        {isLoadingItem ? (
+                          <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                          'Abrir'
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={isSelectedForCompare ? 'default' : 'outline'}
+                        size="sm"
+                        onClick={() => onToggleCompareSelection(item.id)}
+                        className="h-6 px-2 text-[10px]"
+                      >
+                        <GitCompareArrows className="size-3" aria-hidden="true" />
+                        {isSelectedForCompare ? (compareIdx === 0 ? 'Base A' : 'Alvo B') : 'Comparar'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isLoadingItem}
+                        onClick={() => onOpenSnapshot(item.id, true)}
+                        className="h-6 px-2 text-[10px]"
+                      >
+                        <FileText className="size-3" aria-hidden="true" />
+                        Relatório
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        onClick={() => setConfirmDeleteId(item.id)}
+                        aria-label={`Excluir snapshot ${item.id.slice(0, 8)}`}
+                        className="ml-auto text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+
+            {historyItems.length < historyTotalCount && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={historyLoading}
+                onClick={onLoadMoreHistory}
+                className="h-7 w-full text-[11px]"
+              >
+                {historyLoading ? (
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  `Carregar mais (${historyTotalCount - historyItems.length} restantes)`
+                )}
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-col gap-3 border-b border-border p-3">
         <div className="space-y-2.5 rounded-lg border border-border bg-muted/25 p-2.5">
           <div className="space-y-1">
             <label htmlFor="risk-aoi-select" className="text-[11px] font-medium text-foreground">
@@ -474,8 +837,76 @@ export function RiskPanel({
               </dl>
 
               <p className="text-[10px] text-muted-foreground">
-                União espacial sem dupla contagem • {formatDateTime(result.analyzedAt)}
+                Snapshot <strong>#{result.id.slice(0, 8)}</strong> • {result.datasetEditions.length}{' '}
+                {result.datasetEditions.length === 1 ? 'edição vinculada' : 'edições vinculadas'} •{' '}
+                {formatDateTime(result.analyzedAt)}
               </p>
+
+              <div className="flex flex-wrap items-center gap-1 border-t border-border/70 pt-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={onOpenReport}
+                  className="h-7 flex-1 bg-primary px-2 text-[11px] text-primary-foreground hover:bg-primary/90"
+                >
+                  <FileText className="size-3.5" aria-hidden="true" />
+                  Relatório / PDF
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={downloadingFormat !== null}
+                  onClick={() => onDownloadReport(result.id, 'json')}
+                  aria-label="Exportar relatório em JSON"
+                  className="h-7 px-2 text-[10px]"
+                >
+                  {downloadingFormat === 'json' ? (
+                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <FileJson className="size-3" aria-hidden="true" />
+                  )}
+                  JSON
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={downloadingFormat !== null}
+                  onClick={() => onDownloadReport(result.id, 'csv')}
+                  aria-label="Exportar relatório em CSV"
+                  className="h-7 px-2 text-[10px]"
+                >
+                  {downloadingFormat === 'csv' ? (
+                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <FileSpreadsheet className="size-3" aria-hidden="true" />
+                  )}
+                  CSV
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={downloadingFormat !== null}
+                  onClick={() => onDownloadReport(result.id, 'md')}
+                  aria-label="Exportar relatório em Markdown"
+                  className="h-7 px-2 text-[10px]"
+                >
+                  {downloadingFormat === 'md' ? (
+                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="size-3" aria-hidden="true" />
+                  )}
+                  MD
+                </Button>
+              </div>
+
+              {reportDownloadError && (
+                <p role="alert" className="text-[11px] text-destructive">
+                  {reportDownloadError}
+                </p>
+              )}
             </section>
 
             {result.scoreBreakdown.length > 0 && (
@@ -663,6 +1094,8 @@ export function RiskPanel({
           </>
         )}
       </div>
+        </>
+      )}
     </div>
   )
 }
