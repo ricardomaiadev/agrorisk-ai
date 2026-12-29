@@ -8,5 +8,6 @@ import { RiskService } from './risk.service.js';
   imports: [DatabaseModule, LayersModule],
   controllers: [RiskController],
   providers: [RiskService],
+  exports: [RiskService],
 })
 export class RiskModule {}

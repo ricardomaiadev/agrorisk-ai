@@ -134,3 +134,49 @@
     bottom: 3.5rem;
   }
 }
+
+@media print {
+  .print-hidden,
+  .print-hide-when-report-open {
+    display: none !important;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  .risk-report-overlay {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    background: transparent !important;
+    padding: 0 !important;
+  }
+
+  .risk-report-printable {
+    max-height: none !important;
+    max-width: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+
+  .risk-report-body {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .risk-report-printable .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  .risk-report-printable table td,
+  .risk-report-printable table th {
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+}

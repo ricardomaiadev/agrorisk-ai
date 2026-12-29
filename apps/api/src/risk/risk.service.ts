@@ -131,6 +131,7 @@ interface SavedTargetRow extends TargetGeometryRow {
   id: string;
   name: string;
   origin: AreaOrigin;
+  car_code?: string | null;
 }
 
 interface IntersectionRow {
@@ -209,7 +210,15 @@ export class RiskService {
   }
 
   async analyze(request: RiskAnalyzeRequest): Promise<RiskAnalysisResponse> {
-    const { target, geomJson } = await this.resolveTarget(request);
+    return (await this.analyzeWithSnapshot(request)).analysis;
+  }
+
+  async analyzeWithSnapshot(request: RiskAnalyzeRequest): Promise<{
+    analysis: RiskAnalysisResponse;
+    geom4674Json: string;
+    carCode: string | null;
+  }> {
+    const { target, geom4674Json, carCode } = await this.resolveTarget(request);
     const attemptedAt = new Date().toISOString();
     const evaluations = await Promise.all(
       request.layerIds.map((id) =>
@@ -228,7 +237,7 @@ export class RiskService {
     if (candidates.length > 0) {
       [intersections] = await this.query<IntersectionRow>(
         riskIntersectionsSql,
-        [geomJson, JSON.stringify(candidates)],
+        [geom4674Json, JSON.stringify(candidates)],
       );
     }
 
@@ -316,7 +325,7 @@ export class RiskService {
       completeness,
       factors,
     );
-    return {
+    const analysis: RiskAnalysisResponse = {
       methodologyVersion: RISK_METHODOLOGY_VERSION,
       analyzedAt: new Date().toISOString(),
       target,
@@ -336,11 +345,13 @@ export class RiskService {
       layers,
       evidences: evidenceCollection(features),
     };
+    return { analysis, geom4674Json, carCode };
   }
 
   private async resolveTarget(request: RiskAnalyzeRequest): Promise<{
     target: RiskAnalysisResponse['target'];
-    geomJson: string;
+    geom4674Json: string;
+    carCode: string | null;
   }> {
     if (request.areaId !== undefined) {
       const [row] = await this.query<SavedTargetRow>(riskTargetFromAreaSql, [
@@ -356,7 +367,8 @@ export class RiskService {
           areaHa: row.area_ha,
           bbox: row.bbox,
         },
-        geomJson: row.geom_4674_json,
+        geom4674Json: row.geom_4674_json,
+        carCode: row.car_code ?? null,
       };
     }
 
@@ -374,7 +386,8 @@ export class RiskService {
         areaHa: row.area_ha,
         bbox: row.bbox,
       },
-      geomJson: row.geom_4674_json,
+      geom4674Json: row.geom_4674_json,
+      carCode: null,
     };
   }
 

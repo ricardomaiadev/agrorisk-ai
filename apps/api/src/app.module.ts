@@ -6,6 +6,7 @@ import { DatasetsModule } from './datasets/datasets.module.js';
 import { HealthModule } from './health/health.module.js';
 import { LayersModule } from './layers/layers.module.js';
 import { MunicipalitiesModule } from './municipalities/municipalities.module.js';
+import { ReportsModule } from './reports/reports.module.js';
 import { RiskModule } from './risk/risk.module.js';
 
 @Module({
@@ -15,6 +16,7 @@ import { RiskModule } from './risk/risk.module.js';
     AreasModule,
     LayersModule,
     RiskModule,
+    ReportsModule,
     DatasetsModule,
   ],
   controllers: [AppController],
