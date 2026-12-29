@@ -22,7 +22,7 @@ O **AgroRisk AI** é um projeto autoral de portfólio e aprendizado voltado à i
 | `v0.4.0` | Camadas socioambientais | `[x]` Concluída | Tag `v0.4.0` (merge `dev` → `main`) |
 | `v0.5.0` | Motor de análise de riscos | `[x]` Concluída | Tag `v0.5.0` (merge `dev` → `main`) |
 | `v0.6.0` | Engenharia de dados | `[x]` Concluída | Tag `v0.6.0` (merge `dev` → `main`) |
-| `v0.7.0` | Relatórios e histórico | `[ ]` Pendente | Não iniciada |
+| `v0.7.0` | Relatórios e histórico | `[x]` Concluída | Tag `v0.7.0` (merge `dev` → `main`) |
 | `v0.8.0` | Inteligência artificial | `[ ]` Pendente | Não iniciada |
 | `v0.9.0` | Qualidade, desempenho e segurança | `[ ]` Pendente | Não iniciada |
 | `v1.0.0` | Portfólio consolidado | `[ ]` Pendente | Não iniciada |
@@ -96,14 +96,17 @@ O **AgroRisk AI** é um projeto autoral de portfólio e aprendizado voltado à i
 - [x] **Entrega 4:** Migração `003` aplicada no PostgreSQL local, `validate:data` (`healthy 4/4`), `verify:sources` (`passed: true`, `3/3` fontes WFS oficiais `verified` sem vazamento PII), revisão independente do Codex (`01a2bde2-546f-71a0-bce3-f0e9d8ee3816`, achados corrigidos) e validação visual desktop (`1280×800`) e mobile (`390×844`) no navegador (**`0` erros, `0` warnings, `0` issues e `0` respostas HTTP não-2xx**).
 - [x] Aprovação humana para commit, push, merge em `main` e tag `v0.6.0`.
 
-## v0.7.0 — Relatórios e histórico `[ ]`
+## v0.7.0 — Relatórios e histórico `[x]`
 
-**Critérios de conclusão:**
+**Conclusão comprovada:** tag `v0.7.0` em `main`, incluindo migração `004` (`geo.risk_analyses`), módulo `ReportsModule` (`/risk/analyses`, comparação temporal e exportação `JSON`/`CSV`/`Markdown`), histórico/comparação/dossiê imprimível em `apps/web`, especificação [docs/risk-reports.md](docs/risk-reports.md), revisão independente do Codex (`01a2be4b-c93d-77f3-b8fd-ecba042345ae`), 415 testes unitários, 118 e2e, `validate:data` `healthy 4/4` e validação ao vivo PostGIS/WFS/navegador — commit `b631c53`.
 
-- [ ] Persistência de execuções/snapshots de análise de risco vinculados ao imóvel/AOI e à edição dos dados.
-- [ ] Consulta de histórico temporal e comparação entre análises.
-- [ ] Exportação de relatório estruturado (ex.: JSON/PDF/CSV conforme decisão arquitetural) com evidências e metadados das fontes.
-- [ ] Testes cobrindo persistência, consulta histórica e geração do relatório.
+**Critérios de conclusão e entregas incrementais:**
+
+- [x] **Entrega 1:** Arquitetura de persistência (`geo.risk_analyses` em `EPSG:4674` com índice GiST, `geometry_hash` e vínculo `ON DELETE SET NULL`), vínculo com linhagem `geo.dataset_editions`, semântica de comparação temporal, decisão de exportação (`JSON`/`CSV`/`Markdown` + impressão nativa `PDF`) documentada em [docs/risk-reports.md](docs/risk-reports.md) e contrato compartilhado da API (`/risk/analyses`).
+- [x] **Entrega 2:** Migração `004_create_risk_analyses.sql`, `RiskService.analyzeWithSnapshot` (preservando `POST /risk/analyze` stateless) e `ReportsModule` (`POST/GET/DELETE /risk/analyses`, `GET /risk/analyses/compare`, `GET /risk/analyses/:id/report`) implementados via Codex (`01a2be41-6a7b-7e11-a2bd-3209df820dca`), com contrato de `reports.compare.ts` alinhado e validados com `build`, `lint`, `tsc --noEmit`, 414 testes unitários e 117 e2e em `apps/api`.
+- [x] **Entrega 3:** Alternador **Análise | Histórico** na aba **Risco** (`apps/web`), persistência automática de snapshots, filtros por área/severidade, paginação, reabertura fiel no mapa MapLibre, modal de comparação temporal (`A ↔ B`), exclusão com confirmação inline e dossiê de relatório com **Imprimir / Salvar PDF** (`@media print`) — `build` e `oxlint` (26 arquivos, `0` erros e `0` avisos).
+- [x] **Entrega 4:** Migração `004` aplicada no PostgreSQL local, `validate:data` (`healthy 4/4`), revisão independente do Codex (`01a2be4b-c93d-77f3-b8fd-ecba042345ae`, achados relevantes corrigidos), 415 testes unitários, 118 e2e, testes reais contra PostGIS/WFS (snapshots `78` completa e `98` parcial, comparação com `deterDelta: null` sem falsas reduções, relatórios `JSON`/`CSV` BOM/`MD` e rejeições `400`) e validação visual desktop (`1280×800`) e mobile (`390×844`) no navegador (`0` erros de console, `0` avisos, `0` HTTP não-2xx; ajustes finais de `id`/`name`, rótulos PT-BR e unidade de comparação aplicados).
+- [x] Aprovação humana para commit, push, merge em `main` e tag `v0.7.0`.
 
 ## v0.8.0 — Inteligência artificial `[ ]`
 
