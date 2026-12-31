@@ -16,6 +16,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react'
@@ -179,6 +180,7 @@ type RiskPanelProps = {
   onClearSelectedEvidence: () => void
   onFocusBounds: (bbox: BBox) => void
   onOpenReport: () => void
+  onOpenAiAssistant: () => void
   onDownloadReport: (id: string, format: RiskReportFormat) => void
   downloadingFormat: RiskReportFormat | null
   reportDownloadError: string | null
@@ -193,6 +195,7 @@ type RiskPanelProps = {
   onRefreshHistory: () => void
   onLoadMoreHistory: () => void
   onOpenSnapshot: (id: string, openReportAfter: boolean) => void
+  onOpenAiForSnapshot: (id: string) => void
   loadingSnapshotId: string | null
   onDeleteSnapshot: (id: string) => void
   deletingSnapshotId: string | null
@@ -220,6 +223,7 @@ export function RiskPanel({
   onClearSelectedEvidence,
   onFocusBounds,
   onOpenReport,
+  onOpenAiAssistant,
   onDownloadReport,
   downloadingFormat,
   reportDownloadError,
@@ -234,6 +238,7 @@ export function RiskPanel({
   onRefreshHistory,
   onLoadMoreHistory,
   onOpenSnapshot,
+  onOpenAiForSnapshot,
   loadingSnapshotId,
   onDeleteSnapshot,
   deletingSnapshotId,
@@ -530,6 +535,18 @@ export function RiskPanel({
                       </Button>
                       <Button
                         type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isLoadingItem}
+                        onClick={() => onOpenAiForSnapshot(item.id)}
+                        aria-label={`Abrir assistente de IA para snapshot ${item.id.slice(0, 8)}`}
+                        className="h-6 px-2 text-[10px]"
+                      >
+                        <Sparkles className="size-3" aria-hidden="true" />
+                        IA
+                      </Button>
+                      <Button
+                        type="button"
                         variant="ghost"
                         size="icon-xs"
                         onClick={() => setConfirmDeleteId(item.id)}
@@ -563,8 +580,8 @@ export function RiskPanel({
           </div>
         </div>
       ) : (
-        <>
-          <div className="flex flex-col gap-3 border-b border-border p-3">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
+          <div className="flex shrink-0 flex-col gap-3 border-b border-border p-3">
         <div className="space-y-2.5 rounded-lg border border-border bg-muted/25 p-2.5">
           <div className="space-y-1">
             <label htmlFor="risk-aoi-select" className="text-[11px] font-medium text-foreground">
@@ -647,7 +664,7 @@ export function RiskPanel({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+      <div className="space-y-3 p-3 md:min-h-0 md:flex-1 md:overflow-y-auto">
         {errorMessage && (
           <div
             role="alert"
@@ -846,8 +863,18 @@ export function RiskPanel({
                 <Button
                   type="button"
                   size="sm"
-                  onClick={onOpenReport}
+                  onClick={onOpenAiAssistant}
                   className="h-7 flex-1 bg-primary px-2 text-[11px] text-primary-foreground hover:bg-primary/90"
+                >
+                  <Sparkles className="size-3.5" aria-hidden="true" />
+                  Assistente IA
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onOpenReport}
+                  className="h-7 px-2 text-[11px]"
                 >
                   <FileText className="size-3.5" aria-hidden="true" />
                   Relatório / PDF
@@ -1094,7 +1121,7 @@ export function RiskPanel({
           </>
         )}
       </div>
-        </>
+        </div>
       )}
     </div>
   )

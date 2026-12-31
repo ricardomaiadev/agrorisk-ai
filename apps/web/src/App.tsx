@@ -1,10 +1,12 @@
-import { Database, Layers3 } from 'lucide-react'
+import { Database, Layers3, Settings2, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { AiSettingsDialog } from '@/components/ai-settings-dialog'
 import { AreasPanel, type DraftState } from '@/components/areas-panel'
 import { DatasetsDialog } from '@/components/datasets-dialog'
 import { LayersPanel } from '@/components/layers-panel'
 import { MapView } from '@/components/map-view'
 import { MunicipalityPanel } from '@/components/municipality-panel'
+import { RiskAiDialog } from '@/components/risk-ai-dialog'
 import { RiskCompareDialog } from '@/components/risk-compare-dialog'
 import { RiskPanel, type RiskSubTab } from '@/components/risk-panel'
 import { RiskReportDialog } from '@/components/risk-report-dialog'
@@ -26,6 +28,18 @@ import {
   fetchLayersCatalog,
 } from '@/lib/layers-api'
 import { fetchMunicipalities, fetchMunicipalityByPoint } from '@/lib/municipalities-api'
+import { queryRiskAnalysis, synthesizeRiskAnalysis } from '@/lib/ai-api'
+import {
+  activateAiProvider,
+  createAiProvider,
+  deactivateAiProviders,
+  deleteAiProvider,
+  discoverAiProviderModels,
+  fetchAiProviderCatalog,
+  fetchAiProviders,
+  testAiProviderConnection,
+  updateAiProvider,
+} from '@/lib/ai-providers-api'
 import {
   compareRiskAnalyses,
   createRiskAnalysis,
@@ -60,6 +74,20 @@ import type {
   MunicipalitiesFeatureCollection,
   MunicipalityFeature,
 } from '@/types/municipality'
+import type {
+  AiCitation,
+  AiQueryRequest,
+  AiQueryResponse,
+  AiSynthesisResponse,
+} from '@/types/ai'
+import type {
+  AiDiscoveredModelsResponse,
+  AiProviderCatalogItem,
+  AiProviderConfigView,
+  AiProviderTestResponse,
+  CreateAiProviderPayload,
+  UpdateAiProviderPayload,
+} from '@/types/ai-provider'
 import type {
   RiskAnalysisRecord,
   RiskAnalysisSummaryItem,
@@ -167,6 +195,16 @@ function App() {
   const [reportDownloadingFormat, setReportDownloadingFormat] = useState<RiskReportFormat | null>(null)
   const [reportDownloadError, setReportDownloadError] = useState<string | null>(null)
 
+  // AI assistant (v0.8.0) state
+  const [aiDialogOpen, setAiDialogOpen] = useState(false)
+  const [aiAnalysis, setAiAnalysis] = useState<RiskAnalysisRecord | null>(null)
+  const [aiSynthesis, setAiSynthesis] = useState<AiSynthesisResponse | null>(null)
+  const [aiSynthesisLoading, setAiSynthesisLoading] = useState(false)
+  const [aiSynthesisError, setAiSynthesisError] = useState<string | null>(null)
+  const [aiQueryResult, setAiQueryResult] = useState<AiQueryResponse | null>(null)
+  const [aiQueryLoading, setAiQueryLoading] = useState(false)
+  const [aiQueryError, setAiQueryError] = useState<string | null>(null)
+
   // Data engineering & lineage (v0.6.0) dialog state
   const [datasetsDialogOpen, setDatasetsDialogOpen] = useState(false)
   const [datasetsLoading, setDatasetsLoading] = useState(false)
@@ -174,6 +212,23 @@ function App() {
   const [datasetEditions, setDatasetEditions] = useState<DatasetEditionItem[]>([])
   const [datasetRuns, setDatasetRuns] = useState<DatasetRunItem[]>([])
   const [datasetQuality, setDatasetQuality] = useState<DataQualityResponse | null>(null)
+
+  // AI provider settings (v0.8.0 Phase A) dialog state
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false)
+  const [aiSettingsLoading, setAiSettingsLoading] = useState(false)
+  const [aiSettingsSaving, setAiSettingsSaving] = useState(false)
+  const [aiSettingsError, setAiSettingsError] = useState<string | null>(null)
+  const [aiProviderCatalog, setAiProviderCatalog] = useState<AiProviderCatalogItem[]>([])
+  const [aiProviders, setAiProviders] = useState<AiProviderConfigView[]>([])
+  const [aiActiveMode, setAiActiveMode] = useState<'llm' | 'deterministic_no_llm'>('deterministic_no_llm')
+  const [aiEncryptionMode, setAiEncryptionMode] = useState<'env_key' | 'local_keyfile' | null>(null)
+  const [aiTestingProviderId, setAiTestingProviderId] = useState<string | null>(null)
+  const [aiDiscoveringProviderId, setAiDiscoveringProviderId] = useState<string | null>(null)
+  const [aiLastTestResult, setAiLastTestResult] = useState<AiProviderTestResponse | null>(null)
+  const [aiDiscoveredModels, setAiDiscoveredModels] = useState<{
+    providerId: string
+    data: AiDiscoveredModelsResponse
+  } | null>(null)
 
   const pointLookupAbortRef = useRef<AbortController | null>(null)
   const previewAbortRef = useRef<AbortController | null>(null)
@@ -183,6 +238,9 @@ function App() {
   const snapshotAbortRef = useRef<AbortController | null>(null)
   const compareAbortRef = useRef<AbortController | null>(null)
   const reportDownloadAbortRef = useRef<AbortController | null>(null)
+  const aiSynthesisAbortRef = useRef<AbortController | null>(null)
+  const aiQueryAbortRef = useRef<AbortController | null>(null)
+  const aiSettingsAbortRef = useRef<AbortController | null>(null)
   const datasetsAbortRef = useRef<AbortController | null>(null)
   const activeDraftIdRef = useRef<string | null>(null)
   const draftCounterRef = useRef(0)
@@ -407,6 +465,21 @@ function App() {
       controller.abort()
     }
   }, [layersCatalogRetry])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetchAiProviders(controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setAiProviders(res.items)
+        setAiActiveMode(res.activeMode)
+        setAiEncryptionMode(res.encryptionMode)
+      })
+      .catch(() => {
+        // Ignore silent bootstrap failure (e.g. non-loopback or backend still starting)
+      })
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     const layerControllers = layerAbortRefs.current
@@ -1178,6 +1251,15 @@ function App() {
           }
           return current
         })
+        setAiAnalysis((current) => {
+          if (current?.id === id) {
+            aiSynthesisAbortRef.current?.abort()
+            aiQueryAbortRef.current?.abort()
+            setAiDialogOpen(false)
+            return null
+          }
+          return current
+        })
         setRiskResult((current) => {
           if (current?.id === id) {
             setSelectedRiskEvidenceId(null)
@@ -1292,6 +1374,187 @@ function App() {
     setReportAnalysis(null)
   }, [])
 
+  const runAiSynthesis = useCallback((analysisId: string) => {
+    aiSynthesisAbortRef.current?.abort()
+    const controller = new AbortController()
+    aiSynthesisAbortRef.current = controller
+
+    setAiSynthesisLoading(true)
+    setAiSynthesisError(null)
+
+    void synthesizeRiskAnalysis({ analysisId }, controller.signal)
+      .then((response) => {
+        if (controller.signal.aborted) return
+        setAiSynthesis(response)
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return
+        setAiSynthesis(null)
+        setAiSynthesisError(
+          error instanceof Error ? error.message : 'Falha ao gerar síntese executiva de IA.',
+        )
+      })
+      .finally(() => {
+        if (aiSynthesisAbortRef.current === controller) {
+          aiSynthesisAbortRef.current = null
+          setAiSynthesisLoading(false)
+        }
+      })
+  }, [])
+
+  const openAiForRecord = useCallback(
+    (record: RiskAnalysisRecord) => {
+      aiQueryAbortRef.current?.abort()
+      aiQueryAbortRef.current = null
+      setAiAnalysis(record)
+      setAiSynthesis(null)
+      setAiSynthesisError(null)
+      setAiQueryResult(null)
+      setAiQueryLoading(false)
+      setAiQueryError(null)
+      setAiDialogOpen(true)
+      runAiSynthesis(record.id)
+    },
+    [runAiSynthesis],
+  )
+
+  const handleOpenAiGeneral = useCallback(() => {
+    aiSynthesisAbortRef.current?.abort()
+    aiSynthesisAbortRef.current = null
+    aiQueryAbortRef.current?.abort()
+    aiQueryAbortRef.current = null
+    setAiAnalysis(null)
+    setAiSynthesis(null)
+    setAiSynthesisLoading(false)
+    setAiSynthesisError(null)
+    setAiQueryResult(null)
+    setAiQueryLoading(false)
+    setAiQueryError(null)
+    setAiDialogOpen(true)
+  }, [])
+
+  const handleOpenAiForCurrentResult = useCallback(() => {
+    if (!riskResult) return
+    openAiForRecord(riskResult)
+  }, [riskResult, openAiForRecord])
+
+  const handleOpenAiForSnapshot = useCallback(
+    (id: string) => {
+      if (riskResult?.id === id) {
+        openAiForRecord(riskResult)
+        return
+      }
+      snapshotAbortRef.current?.abort()
+      const controller = new AbortController()
+      snapshotAbortRef.current = controller
+      setLoadingSnapshotId(id)
+      setHistoryError(null)
+
+      void fetchRiskAnalysisById(id, controller.signal)
+        .then((record) => {
+          if (controller.signal.aborted) return
+          openAiForRecord(record)
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return
+          setHistoryError(
+            error instanceof Error ? error.message : 'Falha ao abrir snapshot para a IA.',
+          )
+        })
+        .finally(() => {
+          if (snapshotAbortRef.current === controller) {
+            snapshotAbortRef.current = null
+            setLoadingSnapshotId(null)
+          }
+        })
+    },
+    [riskResult, openAiForRecord],
+  )
+
+  const handleCloseAiDialog = useCallback(() => {
+    aiSynthesisAbortRef.current?.abort()
+    aiSynthesisAbortRef.current = null
+    aiQueryAbortRef.current?.abort()
+    aiQueryAbortRef.current = null
+    setAiSynthesisLoading(false)
+    setAiQueryLoading(false)
+    setAiDialogOpen(false)
+    setAiAnalysis(null)
+  }, [])
+
+  const handleRunAiQuery = useCallback(
+    (payload: Omit<AiQueryRequest, 'analysisId'>) => {
+      if (!aiAnalysis) return
+      aiQueryAbortRef.current?.abort()
+      const controller = new AbortController()
+      aiQueryAbortRef.current = controller
+
+      setAiQueryLoading(true)
+      setAiQueryError(null)
+
+      void queryRiskAnalysis({ ...payload, analysisId: aiAnalysis.id }, controller.signal)
+        .then((response) => {
+          if (controller.signal.aborted) return
+          setAiQueryResult(response)
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return
+          setAiQueryResult(null)
+          setAiQueryError(
+            error instanceof Error ? error.message : 'Falha ao executar consulta guiada.',
+          )
+        })
+        .finally(() => {
+          if (aiQueryAbortRef.current === controller) {
+            aiQueryAbortRef.current = null
+            setAiQueryLoading(false)
+          }
+        })
+    },
+    [aiAnalysis],
+  )
+
+  const handleFocusAiCitation = useCallback(
+    (citation: AiCitation) => {
+      const targetRecord = aiAnalysis
+      const evidenceMatchesCurrent =
+        Boolean(
+          targetRecord &&
+            citation.evidenceId &&
+            targetRecord.evidences.features.some(
+              (feature) => feature.properties.evidenceId === citation.evidenceId,
+            ),
+        )
+      handleCloseAiDialog()
+      if (targetRecord && (evidenceMatchesCurrent || !citation.evidenceId)) {
+        riskAbortRef.current?.abort()
+        riskAbortRef.current = null
+        snapshotAbortRef.current?.abort()
+        snapshotAbortRef.current = null
+        setRiskLoading(false)
+        setLoadingSnapshotId(null)
+        setActiveTab('risk')
+        setRiskSubTab('analysis')
+        setRiskResult(targetRecord)
+        if (targetRecord.target.areaId) {
+          setRiskAreaId(targetRecord.target.areaId)
+        }
+        setRiskError(null)
+        if (citation.evidenceId && evidenceMatchesCurrent) {
+          setSelectedRiskEvidenceId(citation.evidenceId)
+        }
+      }
+      if (citation.bbox) {
+        triggerFocusBounds(citation.bbox)
+      }
+    },
+    [aiAnalysis, handleCloseAiDialog, triggerFocusBounds],
+  )
+
+  const handlePersistedAnalysisCreated = useCallback(() => {
+    setHistoryReloadTick((tick) => tick + 1)
+  }, [])
+
   const handleRiskAreaIdChange = useCallback((nextAreaId: string) => {
     riskAbortRef.current?.abort()
     riskAbortRef.current = null
@@ -1393,6 +1656,183 @@ function App() {
     setDatasetsDialogOpen(false)
   }, [])
 
+  const loadAiSettings = useCallback(() => {
+    aiSettingsAbortRef.current?.abort()
+    const controller = new AbortController()
+    aiSettingsAbortRef.current = controller
+
+    setAiSettingsLoading(true)
+    setAiSettingsError(null)
+
+    void Promise.all([
+      fetchAiProviderCatalog(controller.signal),
+      fetchAiProviders(controller.signal),
+    ])
+      .then(([catalogRes, providersRes]) => {
+        if (controller.signal.aborted) return
+        setAiProviderCatalog(catalogRes)
+        setAiProviders(providersRes.items)
+        setAiActiveMode(providersRes.activeMode)
+        setAiEncryptionMode(providersRes.encryptionMode)
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return
+        controller.abort()
+        setAiSettingsError(
+          error instanceof Error
+            ? error.message
+            : 'Falha ao carregar configurações de provedores de IA.',
+        )
+      })
+      .finally(() => {
+        if (aiSettingsAbortRef.current === controller) {
+          aiSettingsAbortRef.current = null
+          setAiSettingsLoading(false)
+        }
+      })
+  }, [])
+
+  const handleOpenAiSettings = useCallback(() => {
+    setAiLastTestResult(null)
+    setAiSettingsOpen(true)
+    loadAiSettings()
+  }, [loadAiSettings])
+
+  const handleCloseAiSettings = useCallback(() => {
+    aiSettingsAbortRef.current?.abort()
+    aiSettingsAbortRef.current = null
+    setAiSettingsLoading(false)
+    setAiSettingsOpen(false)
+  }, [])
+
+  const handleCreateAiProvider = useCallback(
+    async (payload: CreateAiProviderPayload): Promise<boolean> => {
+      setAiSettingsSaving(true)
+      setAiSettingsError(null)
+      try {
+        await createAiProvider(payload)
+        loadAiSettings()
+        return true
+      } catch (error) {
+        setAiSettingsError(
+          error instanceof Error ? error.message : 'Falha ao cadastrar provedor de IA.',
+        )
+        return false
+      } finally {
+        setAiSettingsSaving(false)
+      }
+    },
+    [loadAiSettings],
+  )
+
+  const handleUpdateAiProvider = useCallback(
+    async (id: string, payload: UpdateAiProviderPayload): Promise<boolean> => {
+      setAiSettingsSaving(true)
+      setAiSettingsError(null)
+      try {
+        await updateAiProvider(id, payload)
+        setAiLastTestResult((current) => (current?.provider.id === id ? null : current))
+        loadAiSettings()
+        return true
+      } catch (error) {
+        setAiSettingsError(
+          error instanceof Error ? error.message : 'Falha ao atualizar provedor de IA.',
+        )
+        return false
+      } finally {
+        setAiSettingsSaving(false)
+      }
+    },
+    [loadAiSettings],
+  )
+
+  const handleDeleteAiProvider = useCallback(
+    (id: string) => {
+      setAiSettingsError(null)
+      void deleteAiProvider(id)
+        .then(() => {
+          setAiLastTestResult((current) => (current?.provider.id === id ? null : current))
+          loadAiSettings()
+        })
+        .catch((error) => {
+          setAiSettingsError(
+            error instanceof Error ? error.message : 'Falha ao remover provedor de IA.',
+          )
+        })
+    },
+    [loadAiSettings],
+  )
+
+  const handleActivateAiProvider = useCallback(
+    (id: string) => {
+      setAiSettingsError(null)
+      void activateAiProvider(id)
+        .then(() => loadAiSettings())
+        .catch((error) => {
+          setAiSettingsError(
+            error instanceof Error ? error.message : 'Falha ao ativar provedor de IA.',
+          )
+        })
+    },
+    [loadAiSettings],
+  )
+
+  const handleDeactivateAiProviders = useCallback(() => {
+    setAiSettingsError(null)
+    void deactivateAiProviders()
+      .then((res) => {
+        setAiProviders(res.items)
+        setAiActiveMode(res.activeMode)
+        setAiEncryptionMode(res.encryptionMode)
+      })
+      .catch((error) => {
+        setAiSettingsError(
+          error instanceof Error ? error.message : 'Falha ao alternar para modo sem LLM.',
+        )
+      })
+  }, [])
+
+  const handleTestAiProvider = useCallback(
+    (id: string) => {
+      setAiTestingProviderId(id)
+      setAiSettingsError(null)
+      setAiLastTestResult(null)
+      void testAiProviderConnection(id)
+        .then((res) => {
+          setAiLastTestResult(res)
+          setAiProviders((current) =>
+            current.map((item) => (item.id === res.provider.id ? res.provider : item)),
+          )
+        })
+        .catch((error) => {
+          setAiSettingsError(
+            error instanceof Error ? error.message : 'Falha ao testar conexão com o provedor.',
+          )
+        })
+        .finally(() => {
+          setAiTestingProviderId((current) => (current === id ? null : current))
+        })
+    },
+    [],
+  )
+
+  const handleDiscoverAiModels = useCallback((id: string) => {
+    setAiDiscoveringProviderId(id)
+    setAiSettingsError(null)
+    void discoverAiProviderModels(id)
+      .then((data) => {
+        setAiDiscoveredModels({ providerId: id, data })
+      })
+      .catch((error) => {
+        setAiSettingsError(
+          error instanceof Error ? error.message : 'Falha ao listar modelos do provedor.',
+        )
+      })
+      .finally(() => {
+        setAiDiscoveringProviderId((current) => (current === id ? null : current))
+      })
+  }, [])
+
   const features = collection?.features ?? []
   const areas = areasCollection?.features ?? []
   const activeSocioLayersCount = layersCatalog.filter((layer) => layerStates[layer.id]?.visible).length
@@ -1417,6 +1857,24 @@ function App() {
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={handleOpenAiGeneral}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/25 bg-white/10 px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:outline-none"
+            aria-label="Abrir assistente conversacional de IA"
+          >
+            <Sparkles className="size-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Assistente IA</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenAiSettings}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/25 bg-white/10 px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:outline-none"
+            aria-label="Abrir configuração de provedores de IA"
+          >
+            <Settings2 className="size-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Config. IA</span>
+          </button>
           <button
             type="button"
             onClick={handleOpenDatasetsDialog}
@@ -1639,6 +2097,7 @@ function App() {
                 setReportAnalysis(riskResult)
                 setReportDialogOpen(true)
               }}
+              onOpenAiAssistant={handleOpenAiForCurrentResult}
               onDownloadReport={handleDownloadReport}
               downloadingFormat={reportDownloadingFormat}
               reportDownloadError={reportDownloadError}
@@ -1657,6 +2116,7 @@ function App() {
                 }
               }}
               onOpenSnapshot={handleOpenSnapshot}
+              onOpenAiForSnapshot={handleOpenAiForSnapshot}
               loadingSnapshotId={loadingSnapshotId}
               onDeleteSnapshot={handleDeleteSnapshot}
               deletingSnapshotId={deletingSnapshotId}
@@ -1736,6 +2196,53 @@ function App() {
         comparison={compareResult}
         onClose={handleCloseCompareDialog}
         onSwap={handleSwapComparison}
+      />
+
+      <RiskAiDialog
+        open={aiDialogOpen}
+        analysis={aiAnalysis}
+        savedAreas={allSavedAreas}
+        otherSnapshots={historyItems.filter((item) => item.id !== aiAnalysis?.id)}
+        activeMode={aiActiveMode}
+        activeProvider={aiProviders.find((item) => item.isActive) ?? null}
+        synthesis={aiSynthesis}
+        synthesisLoading={aiSynthesisLoading}
+        synthesisError={aiSynthesisError}
+        queryResult={aiQueryResult}
+        queryLoading={aiQueryLoading}
+        queryError={aiQueryError}
+        onClose={handleCloseAiDialog}
+        onOpenSettings={handleOpenAiSettings}
+        onRefreshSynthesis={() => {
+          if (aiAnalysis) runAiSynthesis(aiAnalysis.id)
+        }}
+        onRunQuery={handleRunAiQuery}
+        onFocusCitation={handleFocusAiCitation}
+        onPersistedAnalysisCreated={handlePersistedAnalysisCreated}
+      />
+
+      <AiSettingsDialog
+        open={aiSettingsOpen}
+        loading={aiSettingsLoading}
+        saving={aiSettingsSaving}
+        errorMessage={aiSettingsError}
+        activeMode={aiActiveMode}
+        encryptionMode={aiEncryptionMode}
+        catalog={aiProviderCatalog}
+        providers={aiProviders}
+        testingProviderId={aiTestingProviderId}
+        discoveringProviderId={aiDiscoveringProviderId}
+        lastTestResult={aiLastTestResult}
+        discoveredModels={aiDiscoveredModels}
+        onClose={handleCloseAiSettings}
+        onRefresh={loadAiSettings}
+        onCreate={handleCreateAiProvider}
+        onUpdate={handleUpdateAiProvider}
+        onDelete={handleDeleteAiProvider}
+        onActivate={handleActivateAiProvider}
+        onDeactivateAll={handleDeactivateAiProviders}
+        onTest={handleTestAiProvider}
+        onDiscoverModels={handleDiscoverAiModels}
       />
     </div>
   )
