@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AiModule } from './ai/ai.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AreasModule } from './areas/areas.module.js';
@@ -18,6 +19,7 @@ import { RiskModule } from './risk/risk.module.js';
     RiskModule,
     ReportsModule,
     DatasetsModule,
+    AiModule,
   ],
   controllers: [AppController],
   providers: [AppService],

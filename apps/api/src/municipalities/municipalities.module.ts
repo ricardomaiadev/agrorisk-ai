@@ -6,6 +6,7 @@ import { MunicipalitiesService } from './municipalities.service.js';
 @Module({
   imports: [DatabaseModule],
   controllers: [MunicipalitiesController],
+  exports: [MunicipalitiesService],
   providers: [MunicipalitiesService],
 })
 export class MunicipalitiesModule {}

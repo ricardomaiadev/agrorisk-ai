@@ -23,7 +23,7 @@ O **AgroRisk AI** é um projeto autoral de portfólio e aprendizado voltado à i
 | `v0.5.0` | Motor de análise de riscos | `[x]` Concluída | Tag `v0.5.0` (merge `dev` → `main`) |
 | `v0.6.0` | Engenharia de dados | `[x]` Concluída | Tag `v0.6.0` (merge `dev` → `main`) |
 | `v0.7.0` | Relatórios e histórico | `[x]` Concluída | Tag `v0.7.0` (merge `dev` → `main`) |
-| `v0.8.0` | Inteligência artificial | `[ ]` Pendente | Não iniciada |
+| `v0.8.0` | Inteligência artificial | `[x]` Concluída | Tag `v0.8.0` (merge `dev` → `main`) |
 | `v0.9.0` | Qualidade, desempenho e segurança | `[ ]` Pendente | Não iniciada |
 | `v1.0.0` | Portfólio consolidado | `[ ]` Pendente | Não iniciada |
 
@@ -108,14 +108,20 @@ O **AgroRisk AI** é um projeto autoral de portfólio e aprendizado voltado à i
 - [x] **Entrega 4:** Migração `004` aplicada no PostgreSQL local, `validate:data` (`healthy 4/4`), revisão independente do Codex (`01a2be4b-c93d-77f3-b8fd-ecba042345ae`, achados relevantes corrigidos), 415 testes unitários, 118 e2e, testes reais contra PostGIS/WFS (snapshots `78` completa e `98` parcial, comparação com `deterDelta: null` sem falsas reduções, relatórios `JSON`/`CSV` BOM/`MD` e rejeições `400`) e validação visual desktop (`1280×800`) e mobile (`390×844`) no navegador (`0` erros de console, `0` avisos, `0` HTTP não-2xx; ajustes finais de `id`/`name`, rótulos PT-BR e unidade de comparação aplicados).
 - [x] Aprovação humana para commit, push, merge em `main` e tag `v0.7.0`.
 
-## v0.8.0 — Inteligência artificial `[ ]`
+## v0.8.0 — Inteligência artificial `[x]`
 
-**Critérios de conclusão:**
+**Diagnóstico de adequação:** a base entregue anteriormente (Evidence Packet, guardrails, citações, integração MapLibre, rate limit `429` e modo determinístico sem LLM) está preservada e testada, porém foi constatado por auditoria independente (`01a2c2f1-f357-7550-9189-2724d86bcb9e`) que ela ainda não implementa agente LLM real com Tool Calling, contexto conversacional, streaming nem configuração multiprovedor. A versão foi ampliada nas Fases A–E abaixo, adotando **Vercel AI SDK + Zod + adaptadores multiprovedor** (sem LangChain, LangGraph ou RAG).
 
-- [ ] Camada assistiva de IA estritamente ancorada nos resultados determinísticos do motor de risco e metadados oficiais.
-- [ ] Síntese executiva, explicação de achados e consultas guiadas com salvaguardas contra alucinação e citação das evidências utilizadas.
-- [ ] Tratamento seguro de falhas, timeouts e limites de uso da integração de IA.
-- [ ] Testes de validação de saída estruturada e casos sem evidência suficiente.
+**Base preservada e validada:**
+- [x] **Base:** Evidence Packet verificável, guardrails de schema/citações/cobertura insuficiente, modo determinístico explicitamente identificado (sem LLM), integração com foco no MapLibre, rate limit `429` + `Retry-After` e documentação inicial ([docs/ai-assistant.md](docs/ai-assistant.md)) — implementada (`01a2c29e-3ff1-78e0-9eb5-a7a39669badd`), revisada (`01a2c2ab-a45b-7961-8bec-fbede7a0c5aa`), 462 testes unitários e 131 e2e.
+
+**Adequação para agente LLM real (Fases A–E):**
+- [x] **Fase A — Provedores, credenciais cifradas e teste de conexão:** migração `005` aplicada (`geo.ai_provider_configs`, `geo.ai_conversations`, `geo.ai_messages`, `geo.ai_runs`), Vercel AI SDK (`ai`, `zod`, `@ai-sdk/google`, `@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/openai-compatible`), cifragem AES-256-GCM, proteção anti-SSRF (DNS/IPs privados/redirects/HTTPS), restrição local (`LocalAdminGuard`), CRUD `/ai/providers`, modal **Config. IA** em `apps/web`, 526 testes unitários, 137 e2e e homologação inicial ao vivo com Google Gemini (`lastTestStatus: "passed"`, `supportsToolCalling: true` e descoberta dinâmica de 50 modelos).
+- [x] **Fase B — Ferramentas de domínio e motor agêntico:** implementada em `apps/api` via Codex CLI (`01a2c332-b1ae-7411-a248-1dba5a99da5e`): `AiDomainToolsRegistry` com 11 ferramentas Zod (zero destrutivas, dupla guarda para persistência em `run_risk_analysis`, `bbox` compatível com JSON Schema do Gemini), `streamText` multi-etapas (`isStepCount(6)`, limite de 8 chamadas/turno, redação de chave no stream, guardrail antes da emissão/gravação e `409` sem fallback silencioso), contexto conversacional persistido (`11` históricas + atual = `12`, `16.000` chars), observabilidade em `geo.ai_runs` com `requestedModelId` + `resolvedModelId`, `lifecycle`/`billingNotice`, troca de `providerKind`/origem exigindo nova credencial ou remoção explícita e migração `006` aplicada no PostgreSQL local.
+- [x] **Fase C — Streaming SSE e chat conversacional:** implementada e validada no navegador (`1280×800` e `390×844`): rota `POST /ai/conversations/:id/messages/stream` com `ReadableStream` real (`?alt=sse`), evolução de `RiskAiDialog` com abas **Agente Conversacional** (disponível mesmo sem snapshot aberto, padrão `llm` sem auto-seleção determinística) e **Síntese & Guiadas**, timeline ao vivo das ferramentas, autorização explícita para persistência de snapshots, citações clicáveis no MapLibre, painel de métricas `/ai/runs` (com `aria-label` mobile) e atualização de `AiSettingsDialog` (edição de provedor, badges `Recomendado`/`Preview`/`Legado`, aviso de faturamento e modelo efetivo).
+- [x] **Fase D — Servidor MCP:** `@modelcontextprotocol/server@2.6.0` instalado (`Apache-2.0`), servidor local `stdio` (`apps/api/src/mcp/mcp-server.ts` e `mcp-stdio.ts`, sem logs em `stdout`, shutdown unificado, erro fatal sanitizado e persistência bloqueada por padrão) reutilizando 100% do `AiDomainToolsRegistry`, documentação em [docs/mcp-server.md](docs/mcp-server.md), testes unitários em memória e **homologação real em subprocesso `stdio`** (`initialize`, `tools/list` = 11 ferramentas, `list_areas` = `["Teste 01"]`, `get_dataset_lineage_and_quality` = `healthy`, `run_risk_analysis` bloqueado com `confirmation_required`, `stdout` limpo).
+- [x] **Fase E — Revisão independente e homologação real com Google Gemini:** revisão final `read-only` via Codex (`01a2cd1a-8216-7db2-b1b6-219a55fee047`, 0 críticos, 5 altos/6 médios/1 baixo corrigidos e revalidados), teste real de `gemini-3.5-flash` (`ok: true`, `supportsToolCalling: true`, `requestedModelId`=`resolvedModelId`, promovido a `recommended` e `gemini` a `real_homologated`; instabilidade temporária de alta demanda no servidor do Google registrada), homologação ponta a ponta em 2 turnos com **`gemini-3.5-flash-lite`** (`7.354 ms`, `TTFT 4.064 ms`, `49` deltas SSE, Tool Calling dinâmico `list_areas`→`list_layers`→`run_risk_analysis` e Turno 2 `4.305 ms` com continuidade conversacional + `list_risk_analyses`→`get_risk_analysis`, observabilidade em `geo.ai_runs`), validação visual desktop/mobile no navegador (`0` erros, `0` avisos, `0` issues no DevTools, `0` HTTP 4xx/5xx da API) e `validate:data` `healthy 4/4`.
+- [x] Aprovação humana para commit, push, merge em `main` e tag `v0.8.0`.
 
 ## v0.9.0 — Qualidade, desempenho e segurança `[ ]`
 

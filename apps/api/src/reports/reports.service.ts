@@ -13,7 +13,10 @@ import {
   type RiskAnalysisResponse,
 } from '../risk/risk.service.js';
 import type { RiskAnalyzeRequest } from '../risk/risk.validation.js';
-import { compareRiskAnalyses } from './reports.compare.js';
+import {
+  compareRiskAnalyses,
+  type RiskComparisonResponse,
+} from './reports.compare.js';
 import {
   deleteRiskAnalysisSql,
   findRiskAnalysesSql,
@@ -224,7 +227,19 @@ export class ReportsService {
     return mapRecord(row);
   }
 
-  async compare(baseId: string, targetId: string) {
+  async compare(
+    baseId: string,
+    targetId: string,
+  ): Promise<RiskComparisonResponse>;
+  async compare(
+    baseId: string,
+    targetId: string,
+    includeSnapshot: true,
+  ): Promise<{
+    comparison: RiskComparisonResponse;
+    targetSnapshot: RiskAnalysisRecord;
+  }>;
+  async compare(baseId: string, targetId: string, includeSnapshot = false) {
     const rows = await this.query<AnalysisRow>(findRiskAnalysesSql, [
       [baseId, targetId],
     ]);
@@ -232,7 +247,9 @@ export class ReportsService {
     const target = rows.find(({ id }) => id === targetId);
     if (!base || !target)
       throw new NotFoundException('Risk analysis not found');
-    return compareRiskAnalyses(mapRecord(base), mapRecord(target));
+    const targetSnapshot = mapRecord(target);
+    const comparison = compareRiskAnalyses(mapRecord(base), targetSnapshot);
+    return includeSnapshot ? { comparison, targetSnapshot } : comparison;
   }
 
   async remove(id: string): Promise<void> {

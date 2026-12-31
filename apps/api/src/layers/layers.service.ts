@@ -121,7 +121,8 @@ export class LayersService {
   async getFeatures(
     layer: LayerCatalogDefinition,
     filters: LayerFeaturesQuery,
-  ): Promise<LayerFeaturesCollection> {
+    includeQueryBbox = false,
+  ): Promise<LayerFeaturesCollection & { queryBbox?: BBox | null }> {
     const { bbox, areaId, limit } = filters;
     const aoiSnapshot = areaId ? await this.getAreaSnapshot(areaId) : null;
     const aoiBbox = aoiSnapshot?.bbox ?? null;
@@ -149,7 +150,8 @@ export class LayersService {
       invalidGeometriesSkipped: 0,
       filters,
     };
-    const collection: LayerFeaturesCollection = {
+    const collection: LayerFeaturesCollection & { queryBbox?: BBox | null } = {
+      ...(includeQueryBbox ? { queryBbox: effectiveBbox } : {}),
       type: 'FeatureCollection',
       metadata,
       features: [],
