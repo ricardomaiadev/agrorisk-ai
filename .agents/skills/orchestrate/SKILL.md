@@ -22,6 +22,19 @@ Permite dar continuidade ao projeto com instruções curtas, sem repetir o fluxo
   - **Média/grande** (nova feature, endpoint, SQL espacial, integração front+back): orquestre com Codex CLI e paralelize frentes independentes.
 - Carregue apenas os arquivos estritamente necessários ao contexto. Mantenha prompts ao Codex curtos, diretos e autossuficientes.
 
+## Seleção de agentes e paralelismo real (capacidades verificadas)
+
+Antes de delegar, considere apenas os agentes **efetivamente disponíveis no ambiente atual**:
+
+- **Orquestrador principal (Gemini):** planejamento, contratos compartilhados, integração e frentes frontend/documentação.
+- **Subagentes Antigravity (`define_subagent` / `invoke_subagent`, modelos `inherit` / `pro` / `flash` / `flash_lite`, `Workspace: share | branch | inherit`):** delegação paralela isolada de tarefas independentes dentro do Antigravity.
+- **Codex CLI (`codex exec --sandbox workspace-write | read-only`, modelo OpenAI `gpt-6.2-sol`):** implementação de backend/testes e revisão/auditoria independente (cota e modelo independentes).
+- **Subagente `browser`:** validação visual e interativa real via Chrome DevTools com gravação.
+
+**Limitação verificada:** não invente nem simule delegações para modelos não expostos pelas ferramentas atuais (ex.: `Claude Opus`/`Claude Sonnet` via `invoke_subagent` quando ausentes do enum ou sem CLI `claude` autenticado). Caso modelos adicionais fiquem disponíveis no futuro via `/swarm` ou CLI autenticado, aplique a distribuição orientativa (arquitetura/segurança → Opus; frontend/features → Sonnet; backend/testes/auditoria → Codex; orquestração/integração → Gemini) mantendo fronteiras disjuntas.
+
+**Registro obrigatório por agente executado:** modelo utilizado, Session ID / conversation ID, tarefa atribuída, modo de sandbox/workspace, duração, consumo reportado (quando disponível), arquivos modificados e resultado.
+
 ## 1. Diagnóstico automático e planejamento
 
 1. Leia `ROADMAP.md`, `AGENTS.md` e o `AGENTS.md` do subprojeto afetado (se houver).
